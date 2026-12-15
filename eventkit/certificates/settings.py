@@ -7,6 +7,7 @@ import os
 from .. import paths
 from . import people as P
 from .defaults import CERT_TYPES, UI_KEYS
+from .engine.text import normalize_text_boxes
 
 
 def merge_fields(default_fields, saved_fields):
@@ -55,6 +56,8 @@ def load_settings():
                     continue
                 if k == "fields":
                     c["fields"] = merge_fields(c["fields"], d["fields"])
+                elif k == "text_boxes":
+                    c["text_boxes"] = normalize_text_boxes(d["text_boxes"])
                 else:
                     c[k] = d[k]
         if saved.get("active") in certs:
@@ -79,6 +82,8 @@ def load_settings():
             if n in certs and isinstance(v, str):
                 people[n] = P.from_text(v)
 
+    for c in certs.values():
+        c.setdefault("text_boxes", [])
     for c in certs.values():  # always offer 3 signatory rows
         sigs = [dict(name=s.get("name", ""), title=s.get("title", "")) for s in c["signatories"]]
         while len(sigs) < 3:

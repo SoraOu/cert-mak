@@ -94,6 +94,9 @@ class CertificatesWindow(QMainWindow):
         self.props.name_pos_edited.connect(self.view.set_name_point)
         self.props.notify.connect(self.toast.show_message)
         self.view.guide_moved.connect(self.on_guide_moved)
+        self.view.box_moved.connect(self.on_box_moved)
+        self.view.box_selected.connect(lambda i: self.props.select_box(i, show=True))
+        self.props.box_selected.connect(self.view.select_box)
         self.view.zoom_settled.connect(self.on_zoom_settled)
 
         self.sidebar.set_certs(list(self.certs), self.active)
@@ -134,8 +137,9 @@ class CertificatesWindow(QMainWindow):
         self.act_fit = self._act("Fit to window", "mdi6.fit-to-screen-outline", self.view.fit, "Ctrl+0")
         self.act_zin = self._act("Zoom in", "mdi6.magnify-plus-outline", self.view.zoom_in, QKeySequence.ZoomIn)
         self.act_zout = self._act("Zoom out", "mdi6.magnify-minus-outline", self.view.zoom_out, QKeySequence.ZoomOut)
-        self.act_guide = self._act("Name guide", "mdi6.crosshairs-gps", self.view.set_guide_visible,
-                                   tip="Show or hide the blue name guide (never printed)", checkable=True)
+        self.act_guide = self._act("Guides", "mdi6.crosshairs-gps", self.view.set_guide_visible,
+                                   tip="Show or hide the blue name guide and text box outlines (never printed)",
+                                   checkable=True)
         self.act_guide.setChecked(True)
         self.act_dark = self._act("Dark mode", "mdi6.weather-night", self.set_dark, checkable=True)
         self.act_dark.blockSignals(True)  # restoring the saved state must not trigger set_dark yet
@@ -284,6 +288,7 @@ class CertificatesWindow(QMainWindow):
             self.names.set_people(self.people_by_cert.get(name) or P.empty())
             self.sidebar.set_delete_enabled(name not in CERT_TYPES)
             self.view.set_name_point(float(c["name_x"]), float(c["name_y"]))
+            self.view.select_box(self.props.current_box())
             self.setWindowTitle("%s — Certificates" % name)
         finally:
             self._loading = False
@@ -321,13 +326,18 @@ class CertificatesWindow(QMainWindow):
         self._update_nav(persons, idx)
         self._update_summary(persons, cert)
 
+        person = persons[idx] if persons else SAMPLE_NAME
+        try:
+            self.view.set_text_boxes(R.text_box_areas(person, cert))
+        except Exception:  # outlines are a convenience; never block the preview
+            self.view.set_text_boxes([])
+
         template = paths.resolve_file(cert["template"], "templates")
         self.sidebar.set_template(os.path.basename(cert["template"]), bool(template), template or "")
         if not template:
             self.view.show_message("Template not found:\n%s\n\nDrop a PDF onto this window, or click\n"
                                    "Import… in the Library panel." % os.path.basename(cert["template"]))
             return
-        person = persons[idx] if persons else SAMPLE_NAME
         try:
             raw, w, h, stride, pw, ph = R.render_preview(person, cert, template, self._render_scale)
         except Exception as e:
@@ -378,6 +388,11 @@ class CertificatesWindow(QMainWindow):
 
     def on_guide_moved(self, x, y):
         self.props.set_name_pos(x, y)
+        self.schedule_preview(40)
+        self.schedule_save()
+
+    def on_box_moved(self, index, x, y):
+        self.props.set_box_pos(index, x, y)
         self.schedule_preview(40)
         self.schedule_save()
 

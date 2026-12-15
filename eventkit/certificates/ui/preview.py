@@ -1,7 +1,7 @@
 """Preview canvas.
 
-Scene units are PDF points, so the draggable name guide reads/writes the same
-coordinates the engine uses. The page image is rendered at a higher resolution
+Scene units are PDF points, so the draggable name guide and text box outlines
+read/write the same coordinates the engine uses. The page image is rendered at a higher resolution
 and scaled down into the scene; the view re-renders it when the zoom changes.
 """
 
@@ -73,8 +73,78 @@ class NameGuide(QGraphicsObject):
         return super().itemChange(change, value)
 
 
+class TextBoxGuide(QGraphicsObject):
+    """Outline of one extra text box. Its position is the box anchor (x, first
+    baseline); drag it to move the box, click it to select it in the editor."""
+    moved = Signal(int, float, float)
+    pressed = Signal(int)
+
+    COLOR = QColor("#1f5fff")
+
+    def __init__(self, index):
+        super().__init__()
+        self.index = index
+        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemSendsGeometryChanges)
+        self.setCursor(Qt.SizeAllCursor)
+        self.setZValue(9)
+        self.setToolTip("Text box %d: drag to move it (hold Shift to move vertically only)" % (index + 1))
+        self._rect = QRectF(0, 0, 10, 10)
+        self._page = QRectF(0, 0, REF_W, REF_H)
+        self._selected = False
+        self._silent = False
+
+    def set_area(self, x, y, left, top, w, h, page):
+        """Anchor at (x, y); the outline covers left/top/w/h (all in points)."""
+        self.prepareGeometryChange()
+        self._rect = QRectF(left - x, top - y, w, h)
+        self._page = page
+        if abs(self.x() - x) > 0.01 or abs(self.y() - y) > 0.01:
+            self._silent = True
+            self.setPos(x, y)
+            self._silent = False
+        self.update()
+
+    def set_selected(self, on):
+        if on != self._selected:
+            self._selected = on
+            self.setZValue(11 if on else 9)
+            self.update()
+
+    def boundingRect(self):
+        return self._rect.adjusted(-4, -4, 4, 4)
+
+    def paint(self, painter, option, widget=None):
+        c = QColor(self.COLOR)
+        pen = QPen(c, 1.6 if self._selected else 1, Qt.SolidLine if self._selected else Qt.DashLine)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        c.setAlpha(28 if self._selected else 10)
+        painter.setBrush(c)
+        painter.drawRect(self._rect)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(self.COLOR)
+        painter.drawEllipse(QPointF(0, 0), 3.0, 3.0)   # anchor: alignment point on the first baseline
+
+    def mousePressEvent(self, e):
+        self.pressed.emit(self.index)
+        super().mousePressEvent(e)
+
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.ItemPositionChange and not self._silent:
+            x = min(max(value.x(), 0.0), self._page.width())
+            y = min(max(value.y(), 0.0), self._page.height())
+            if QApplication.keyboardModifiers() & Qt.ShiftModifier:
+                x = self.x()
+            return QPointF(round(x * 2) / 2, round(y * 2) / 2)
+        if change == QGraphicsItem.ItemPositionHasChanged and not self._silent:
+            self.moved.emit(self.index, self.x(), self.y())
+        return super().itemChange(change, value)
+
+
 class PreviewView(QGraphicsView):
     guide_moved = Signal(float, float)
+    box_moved = Signal(int, float, float)
+    box_selected = Signal(int)
     zoom_settled = Signal(float)   # effective scale (view pixels per PDF point), after a pause
 
     MIN_SCALE, MAX_SCALE = 0.15, 8.0
@@ -103,6 +173,9 @@ class PreviewView(QGraphicsView):
         self.guide = NameGuide()
         self._scene.addItem(self.guide)
         self.guide.moved.connect(self.guide_moved)
+        self._box_guides = []
+        self._selected_box = -1
+        self._guides_on = True
 
         self._fit_mode = True
         self._pan_from = None
@@ -145,7 +218,36 @@ class PreviewView(QGraphicsView):
         self.setBackgroundBrush(QColor(color))
 
     def set_guide_visible(self, on):
+        self._guides_on = bool(on)
         self.guide.setVisible(on)
+        for g in self._box_guides:
+            g.setVisible(on)
+
+    def set_text_boxes(self, areas):
+        """areas: [(x, y, left, top, w, h), ...] one per text box, in points."""
+        while len(self._box_guides) > len(areas):
+            g = self._box_guides.pop()
+            self._scene.removeItem(g)
+            g.deleteLater()
+        while len(self._box_guides) < len(areas):
+            g = TextBoxGuide(len(self._box_guides))
+            g.moved.connect(self.box_moved)
+            g.pressed.connect(self._box_pressed)
+            g.setVisible(self._guides_on)
+            self._scene.addItem(g)
+            self._box_guides.append(g)
+        for g, a in zip(self._box_guides, areas):
+            g.set_area(*a, self._page)
+        self.select_box(self._selected_box)
+
+    def select_box(self, index):
+        self._selected_box = index
+        for g in self._box_guides:
+            g.set_selected(g.index == index)
+
+    def _box_pressed(self, index):
+        self.select_box(index)
+        self.box_selected.emit(index)
 
     def set_name_point(self, x, y):
         self.guide.set_point(x, y)
@@ -203,7 +305,7 @@ class PreviewView(QGraphicsView):
             e.accept()
             return
         if e.button() == Qt.LeftButton and self.guide.isVisible() \
-                and self.itemAt(e.position().toPoint()) is not self.guide:
+                and not isinstance(self.itemAt(e.position().toPoint()), (NameGuide, TextBoxGuide)):
             self._jumping = True  # click on the page moves the line there (Shift: also the center)
             self._jump_guide(e)
             e.accept()

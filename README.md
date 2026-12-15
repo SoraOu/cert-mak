@@ -47,7 +47,8 @@ built-in PDF fonts, and the status bar tells you which.
 ### Using it
 
 - Drag the blue **name guide** on the preview (Shift = vertical only), or click
-  the page to jump it there. Mouse wheel zooms, middle-button drags to pan,
+  the page to jump it there. **Guides** (toolbar above the preview) hides the
+  name guide and text box outlines. Mouse wheel zooms, middle-button drags to pan,
   Ctrl+0 fits the page.
 - **Ctrl+E** exports one PDF; **Ctrl+Shift+E** exports one PDF per person.
   Exports run in the background with a progress bar and a Cancel button.
@@ -55,6 +56,25 @@ built-in PDF fonts, and the status bar tells you which.
   everything succeeded, so cancelling never leaves partial or half-replaced
   files. If files with the same names already exist you can **Replace** them
   or **Keep both** (new files get `(2)`, `(3)`...).
+
+### Text boxes
+
+The **Text boxes** tab (Properties panel) adds extra text to a certificate:
+a second paragraph, labels, a certificate number, and so on. Each certificate
+type has its own boxes.
+
+- **Add** a box, type its text, then drag its blue outline on the preview
+  (Shift = vertical only) or type X / baseline Y. Click an outline to edit
+  that box. Duplicate, Delete and the arrows manage the list.
+- Press Enter for a new line or paragraph; long lines wrap at the box's wrap
+  width. `{name}` inserts the person's name and `{training}`, `{dates}`,
+  `{venue}`... insert details (each person's own values when they have
+  them). `**double asterisks**` make bold.
+- Align left, center or right: X is the box's left edge, center or right
+  edge to match. Font size and color are per box (color defaults to the body
+  text color); boxes use the certificate's body fonts.
+- Boxes don't push other text around: place them where there's room (for
+  example between the body and the "Given this…" line).
 
 ### People table
 

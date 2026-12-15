@@ -23,7 +23,7 @@ SIG_STYLES = ("Plain", "Dots", "Diamonds", "End bars", "Double line", "Fade ends
 UI_KEYS = ("template", "name_x", "name_y", "name_size", "name_color", "name_font",
            "body_font", "body_bold_font", "body_color",
            "sig_line_color", "sig_style", "sig_width", "given_style", "body", "fields",
-           "given_day", "given_month_year", "given_place", "signatories")
+           "given_day", "given_month_year", "given_place", "signatories", "text_boxes")
 
 CERT_TYPES = {
     "MNIYCF Training": {

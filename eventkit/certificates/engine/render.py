@@ -5,7 +5,8 @@ import re
 
 from . import fonts as F
 from .pdf import fitz
-from .text import apply_overrides, fill_body, ordinal_suffix, rgb, wrap_runs
+from .text import (apply_overrides, fill_body, layout_text_box, line_start_x, normalize_text_boxes,
+                   ordinal_suffix, rgb, text_box_bounds, wrap_runs)
 
 
 class Cancelled(Exception):
@@ -14,7 +15,11 @@ class Cancelled(Exception):
 
 # ---------------------------------------------------------------- drawing
 def draw_runs_line(page, cx, y, words, total, space, face, bold_face, size, color):
-    x = cx - total / 2
+    draw_runs_at(page, cx - total / 2, y, words, space, face, bold_face, size, color)
+
+
+def draw_runs_at(page, x, y, words, space, face, bold_face, size, color):
+    """Draw one wrapped line (words with **bold** runs) starting at x."""
     for i, w in enumerate(words):
         if i:
             x += space
@@ -106,6 +111,18 @@ def draw_signatory(page, cx, line_y, sig, cert):
     draw_centered(page, cx, line_y + cert["sig_title_dy"], title, title_face, tsize, color)
 
 
+def draw_text_box(page, box, cert, name, face, bold_face):
+    """An extra text box: wrapped lines from its baseline down, aligned on box['x']."""
+    color = rgb(box["color"] or cert["body_color"])
+    lines, space, line_height = layout_text_box(box, cert, name, face, bold_face)
+    y = box["y"]
+    for line in lines:
+        if line is not None:
+            words, total = line
+            draw_runs_at(page, line_start_x(box, total), y, words, space, face, bold_face, box["size"], color)
+        y += line_height
+
+
 # ------------------------------------------------------------------- pages
 def fit_name(name, cert):
     """-> (font_size, fits). The name shrinks (down to 20pt) until it fits name_max_width."""
@@ -153,6 +170,11 @@ def render_page(doc, template, person, cert):
                            cert["body_size"], body_color)
             y += cert["body_line_height"]
         draw_given_line(page, cx, max(cert["given_min"], y + cert["given_gap"]), cert, body_face, bold_face)
+
+        # extra text boxes (second paragraph, labels, ...)
+        for box in normalize_text_boxes(cert.get("text_boxes")):
+            if box["text"].strip():
+                draw_text_box(page, box, cert, name, body_face, bold_face)
 
         # signatories
         sigs = [g for g in cert["signatories"] if g["name"].strip()]
@@ -257,6 +279,19 @@ def build_individual(people, cert, template, out_dir, progress=None, cancelled=N
             _remove(tmp)
         raise
     return [path for _, path in plan]
+
+
+def text_box_areas(person, cert):
+    """[(x, y, left, top, w, h), ...]: where each text box sits for this person,
+    in points (anchor + covered area), for the preview's outlines."""
+    name, extras = split_person(person)
+    cert = apply_overrides(cert, extras)
+    face, bold_face = F.cert_faces(cert)
+    out = []
+    for box in normalize_text_boxes(cert.get("text_boxes")):
+        lines, _space, line_height = layout_text_box(box, cert, name, face, bold_face)
+        out.append((box["x"], box["y"]) + text_box_bounds(box, max(len(lines), 1), line_height))
+    return out
 
 
 def render_preview(person, cert, template, scale=2.0):
