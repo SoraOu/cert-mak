@@ -1,7 +1,8 @@
 import json
 
-from certmaker import paths, people as P, settings
-from certmaker.names_io import read_table
+from eventkit import paths
+from eventkit.certificates import people as P, settings
+from eventkit.certificates.names_io import read_table
 
 
 def test_guess_header_and_mapping(cert):

@@ -3,7 +3,7 @@
 import glob
 import os
 
-from .. import paths
+from ... import paths
 from .pdf import fitz
 
 STYLE_WORDS = ("bold", "italic", "oblique", "semi", "extra", "black", "thin", "light", "medium")

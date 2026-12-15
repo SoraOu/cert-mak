@@ -1,17 +1,36 @@
-# Certificate Maker (PySide6)
+# Event Toolkit (PySide6)
 
-Bulk certificate generation for MNO Mogpog. Pick a certificate type, edit its
-details, add names, preview, and export one combined PDF or one PDF per person.
+Two tools for events, in one app. It opens on a **Home** screen; pick a tool,
+and use **Home** (toolbar, or Ctrl+Shift+H) to come back.
+
+- **Certificates**: pick a certificate type, edit its details, add names,
+  preview, and export one combined PDF or one PDF per person.
+- **Photo Watermark**: put an office header and the event-title banner on a
+  whole folder of event photos at once.
+
+Dark mode (moon button) applies to the whole app.
 
 ## Run
 
     pip install -r requirements.txt
     python main.py
 
-## First-time setup
+## Data folder
 
-The app looks for template PDFs and fonts in its **data folder**
-(*File > Open data folder*), under `templates/` and `fonts/`. You can also:
+Settings, imported templates and fonts, and watermark profiles live in the
+app's **data folder** (*Open data folder* on the Home screen), e.g.
+`%LOCALAPPDATA%\EventToolkit` on Windows.
+
+Coming from **Certificate Maker**? On first launch the app copies everything
+from the old `CertificateMaker` data folder into the new one (only files that
+aren't there yet; the old folder is left untouched).
+
+## Certificates
+
+### First-time setup
+
+The app looks for template PDFs and fonts in its data folder, under
+`templates/` and `fonts/`. You can also:
 
 - **drag a PDF** onto the window to set the current certificate's template
 - **drag a .ttf/.otf** onto the window to add a font
@@ -25,7 +44,7 @@ Fonts used when present: `AlexBrush-Regular.ttf` (names), Helvetica World
 (body), Montserrat Bold/Regular (signatories). Missing ones fall back to
 built-in PDF fonts, and the status bar tells you which.
 
-## Using it
+### Using it
 
 - Drag the blue **name guide** on the preview (Shift = vertical only), or click
   the page to jump it there. Mouse wheel zooms, middle-button drags to pan,
@@ -37,7 +56,7 @@ built-in PDF fonts, and the status bar tells you which.
   files. If files with the same names already exist you can **Replace** them
   or **Keep both** (new files get `(2)`, `(3)`...).
 
-## People table
+### People table
 
 The **People** panel (bottom) is a spreadsheet-like list, one row per
 certificate:
@@ -56,41 +75,86 @@ certificate:
   duplicated.
 - Changes autosave. Settings live in the data folder (`settings.json`).
 
+## Photo Watermark
+
+Ported from the stand-alone *upload-templater* (NutritionWatermark) tool.
+
+1. Pick a **profile** (one office's header + banner artwork).
+2. Type the **event title**. Press Enter for a second line; the text always
+   shrinks to fit inside the banner ribbon.
+3. Pick the **photos folder** (Browse, or drag the folder onto the window).
+   Output goes to a `watermarked` folder inside it unless you choose another.
+4. **Preview 1 photo** shows the result on the right; **Apply watermark** does
+   the whole folder with a progress bar and Cancel button.
+
+Each photo gets the landscape or portrait artwork to match its shape; photos
+whose shape the profile doesn't cover are skipped and listed in the log.
+Optionally shrink large photos to a max width. Originals are never changed,
+and you're warned before files in the output folder get overwritten.
+iPhone `.HEIC` photos need `pillow-heif` (in `requirements.txt`) and are saved
+as `.jpg`.
+
+**Manage profiles…** (Ctrl+P) creates and deletes profiles, uploads each
+orientation's header and banner (transparent PNGs), and lets you drag the box
+where the title goes, with a live preview. Ctrl + mouse wheel zooms at the
+cursor; Shift + wheel scrolls sideways.
+
+The *Municipal Nutrition Office* profile ships with the app. To bring over
+profiles from the old tool, use **Profiles > Import profiles from old tool…**
+and choose the old tool's folder (the one with `NutritionWatermark.pyw` and
+`profiles.json`).
+
 ## Project layout
 
     main.py                  entry point
-    tests/                   pytest suite (engine, people, settings, file reading)
-    certmaker/
-      paths.py               app / bundled / per-user folders, file lookup
-      defaults.py            built-in certificate types and layout values
-      settings.py            load / save settings (atomic writes, migrations)
-      people.py              per-person data model, import column mapping
-      names_io.py            read people from txt / csv / xlsx
-      engine/                PDF rendering (no GUI code)
-        fonts.py  text.py  render.py  pdf.py
-      ui/                    PySide6 interface
-        main_window.py       window, menus, toolbar, export, drag & drop
-        preview.py           zoom/pan canvas + draggable name guide
-        properties.py        tabbed editor (right)
-        sidebar.py           certificate list + template (left)
-        names_panel.py       people table (bottom)
-        import_dialog.py     column-mapping dialog for imports
-        widgets.py theme.py icons.py app_icon.py worker.py
+    tests/                   pytest suite (certificates engine, people, settings,
+                             file reading, watermark engine)
+    fonts/                   bundled fonts (LiberationSerif for watermark titles)
+    watermark_profiles/      profiles shipped with the app (copied to the data
+                             folder on first use)
+    eventkit/
+      paths.py               app / bundled / per-user folders, data migration
+      prefs.py               app-wide preferences (theme, last tool)
+      ui/                    shared: theme (+ dark-mode hub), icons, widgets
+      shell/                 home screen + the main window that hosts the tools
+      certificates/
+        defaults.py          built-in certificate types and layout values
+        settings.py          load / save settings (atomic writes, migrations)
+        people.py            per-person data model, import column mapping
+        names_io.py          read people from txt / csv / xlsx
+        engine/              PDF rendering (no GUI code)
+          fonts.py  text.py  render.py  pdf.py
+        ui/
+          window.py          certificates window: menus, toolbar, export, drag & drop
+          preview.py         zoom/pan canvas + draggable name guide
+          properties.py      tabbed editor (right)
+          sidebar.py         certificate list + template (left)
+          names_panel.py     people table (bottom)
+          import_dialog.py   column-mapping dialog for imports
+          worker.py          background export
+      watermark/
+        core.py              watermark engine (no GUI code): profiles, text fit, batch
+        ui/
+          window.py          photo watermark window
+          profile_editor.py  profiles, artwork upload, title-box editor
+          worker.py          background preview / batch
 
 ## Tests
 
-    pip install pytest
+    pip install -r requirements-dev.txt
     python -m pytest tests
 
 ## Build an .exe (Windows)
 
     build_windows.bat
 
-(Uses PyInstaller; output in `dist\CertificateMaker\`. Not yet tested on a
-Windows machine, so check the first build.)
+(Uses PyInstaller; output in `dist\EventToolkit\`, with `fonts/` and
+`watermark_profiles/` bundled. Not yet tested, so check the first build.)
 
 ## Not done yet (roadmap)
 
+- Watermark: photos are placed as stored; phone photos whose rotation is only
+  in EXIF data are not auto-rotated (same as the old tool).
 - Layout values (body position, signature positions) still live in
   `defaults.py`; next step is per-template JSON edited visually on the canvas.
 - Undo / redo, serial numbers / QR codes, a template manager, an installer,

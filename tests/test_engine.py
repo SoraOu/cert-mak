@@ -2,9 +2,9 @@ import os
 
 import pytest
 
-from certmaker.engine import render as R
-from certmaker.engine.text import apply_overrides, ordinal_suffix, parse_words, rgb, valid_hex, wrap_runs
-from certmaker.engine import fonts as F
+from eventkit.certificates.engine import render as R
+from eventkit.certificates.engine.text import apply_overrides, ordinal_suffix, parse_words, rgb, valid_hex, wrap_runs
+from eventkit.certificates.engine import fonts as F
 from conftest import page_texts
 
 

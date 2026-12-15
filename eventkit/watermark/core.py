@@ -1,0 +1,670 @@
+"""Photo watermark engine: header + event-title banner on every photo.
+
+Ported from upload-templater's watermark_core.py. No GUI code here on purpose,
+so it can be tested and reused on its own.
+
+PROFILES
+--------
+A "profile" is one department/office's own set of overlay artwork:
+    <data>/profiles/<profile_id>/overlays/header_landscape.png   (optional)
+    <data>/profiles/<profile_id>/overlays/banner_landscape.png   (optional)
+    <data>/profiles/<profile_id>/overlays/header_portrait.png    (optional)
+    <data>/profiles/<profile_id>/overlays/banner_portrait.png    (optional)
+    <data>/profiles/<profile_id>/zones.json   (where the event text goes, per orientation)
+
+A profile can be landscape-only, portrait-only, or both. <data>/profiles.json
+is the registry of all profiles and which one was last used.
+
+<data> is the "watermark" folder inside the app's data folder. On first use
+it is seeded with the profiles shipped in the app's watermark_profiles/ folder.
+"""
+
+import json
+import os
+import re
+import shutil
+import tempfile
+
+from PIL import Image, ImageDraw, ImageFont
+
+try:
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+    HEIC_SUPPORTED = True
+except ImportError:  # pragma: no cover - depends on the machine
+    HEIC_SUPPORTED = False
+
+FONT_FILE = "LiberationSerif-Bold.ttf"
+
+BUILTIN_PROFILE_ID = "municipal_nutrition_office"
+
+# The original MNO ribbon's measured safe zone - used as the fallback
+# default ONLY for the built-in MNO profile (other/new profiles get a
+# generic relative fallback computed from their own image size instead,
+# since we have no idea where a brand new department's ribbon sits).
+DEFAULT_RIBBON_SAFE_BOX = {
+    "landscape": (1400, 1860, 2664, 2035),
+    "portrait": (500, 3555, 1755, 3715),
+}
+
+# generic fallback safe-zone for brand new profiles with no saved zone yet,
+# expressed as fractions of the banner image's own width/height
+GENERIC_FALLBACK_RATIO = (0.20, 0.84, 0.80, 0.94)  # left, top, right, bottom
+
+TEXT_COLOR = (255, 255, 255, 255)       # white
+SHADOW_COLOR = (40, 70, 55, 160)        # soft dark green shadow
+SHADOW_OFFSET = (3, 3)
+
+ORIENTATIONS = ("landscape", "portrait")
+HEIC_EXTS = (".heic", ".heif")
+SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif"}
+
+DEFAULT_SETTINGS = {
+    "last_event_title": "52nd Nutrition Month Celebration\nCulminating Activity",
+    "last_input_dir": "",
+    "last_output_dir": "",
+    "resize_enabled": False,
+    "max_width": 1920,
+    "last_profile_id": None,
+}
+
+
+class Cancelled(Exception):
+    """Raised by run_batch when should_stop() returns True."""
+
+
+# ----------------------------------------------------------------------
+# Where files live (overridable for tests)
+# ----------------------------------------------------------------------
+_config = {"data_dir": None, "font_path": None, "seed_dir": None}
+
+
+def configure(data_dir=None, font_path=None, seed_dir=None):
+    """Point the engine at other folders (tests use a temp dir). None = default."""
+    _config.update(data_dir=data_dir, font_path=font_path, seed_dir=seed_dir)
+
+
+def data_dir():
+    d = _config["data_dir"]
+    if d is None:
+        from .. import paths
+        d = paths.user_dir("watermark")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def font_path():
+    """The title font, or None if it can't be found."""
+    if _config["font_path"]:
+        return _config["font_path"]
+    from .. import paths
+    return paths.resolve_file(FONT_FILE, "fonts")
+
+
+def _seed_dir():
+    if _config["seed_dir"] is not None:
+        return _config["seed_dir"]
+    from .. import paths
+    return paths.bundled_path("watermark_profiles")
+
+
+def _settings_path():
+    return os.path.join(data_dir(), "settings.json")
+
+
+def _registry_path():
+    return os.path.join(data_dir(), "profiles.json")
+
+
+def _profiles_dir():
+    return os.path.join(data_dir(), "profiles")
+
+
+def _write_json(path, data):
+    """Atomic JSON write: a crash mid-save never leaves a half-written file."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
+def _read_json(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+# ----------------------------------------------------------------------
+# App settings persistence (event title / folders / resize option)
+# ----------------------------------------------------------------------
+def load_settings():
+    merged = DEFAULT_SETTINGS.copy()
+    data = _read_json(_settings_path(), {})
+    if isinstance(data, dict):
+        merged.update(data)
+    return merged
+
+
+def save_settings(settings):
+    try:
+        _write_json(_settings_path(), settings)
+    except OSError:
+        pass
+
+
+def missing_required_files():
+    """Only the shared font is truly required up front."""
+    return [] if font_path() else [FONT_FILE]
+
+
+# ----------------------------------------------------------------------
+# Profile registry
+# ----------------------------------------------------------------------
+def slugify(name):
+    s = re.sub(r"[^a-zA-Z0-9]+", "_", name.strip()).strip("_").lower()
+    return s or "profile"
+
+
+def _unique_profile_id(base_id, existing_ids):
+    if base_id not in existing_ids:
+        return base_id
+    i = 2
+    while f"{base_id}_{i}" in existing_ids:
+        i += 1
+    return f"{base_id}_{i}"
+
+
+def _read_registry(path):
+    data = _read_json(path, {})
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault("profiles", {})
+    data.setdefault("last_used", None)
+    return data
+
+
+def load_profiles_registry():
+    return _seed_if_needed()
+
+
+def save_profiles_registry(reg):
+    try:
+        _write_json(_registry_path(), reg)
+    except OSError:
+        pass
+
+
+def _seed_if_needed():
+    """First use: copy the profiles shipped with the app into the data folder."""
+    if os.path.exists(_registry_path()):
+        return _read_registry(_registry_path())
+    seed = _seed_dir()
+    reg = {"profiles": {}, "last_used": None}
+    if seed and os.path.isdir(seed):
+        for pid in sorted(os.listdir(seed)):
+            src = os.path.join(seed, pid)
+            if not os.path.isdir(src):
+                continue
+            dest = _profile_dir(pid)
+            if not os.path.exists(dest):
+                shutil.copytree(src, dest)
+            orientations = [o for o in ORIENTATIONS
+                            if os.path.isfile(_profile_overlay_file(pid, "header", o))
+                            and os.path.isfile(_profile_overlay_file(pid, "banner", o))]
+            name = "Municipal Nutrition Office" if pid == BUILTIN_PROFILE_ID else pid.replace("_", " ").title()
+            reg["profiles"][pid] = {"name": name, "orientations": orientations}
+        if reg["profiles"]:
+            reg["last_used"] = next(iter(reg["profiles"]))
+    save_profiles_registry(reg)
+    return reg
+
+
+def list_profiles():
+    """Returns [(profile_id, name, [orientations]), ...]"""
+    reg = _seed_if_needed()
+    return [(pid, info.get("name", pid), info.get("orientations", []))
+            for pid, info in reg["profiles"].items()]
+
+
+def get_last_used_profile_id():
+    reg = _seed_if_needed()
+    last_used = reg.get("last_used")
+    if last_used and last_used in reg["profiles"]:
+        return last_used
+    remaining = list(reg["profiles"].keys())
+    return remaining[0] if remaining else None
+
+
+def set_last_used_profile(profile_id):
+    reg = load_profiles_registry()
+    reg["last_used"] = profile_id
+    save_profiles_registry(reg)
+
+
+def profile_name(profile_id):
+    reg = load_profiles_registry()
+    return reg["profiles"].get(profile_id, {}).get("name", profile_id)
+
+
+def profile_orientations(profile_id):
+    reg = load_profiles_registry()
+    return reg["profiles"].get(profile_id, {}).get("orientations", [])
+
+
+def create_profile(name, orientations):
+    """orientations: list containing 'landscape' and/or 'portrait'.
+    Returns the new profile_id. Does NOT set overlay images yet - call
+    set_profile_overlay() for each orientation/part afterward."""
+    reg = _seed_if_needed()
+    profile_id = _unique_profile_id(slugify(name), set(reg["profiles"].keys()))
+    os.makedirs(_profile_overlay_dir(profile_id), exist_ok=True)
+    reg["profiles"][profile_id] = {"name": name, "orientations": list(orientations)}
+    reg["last_used"] = profile_id
+    save_profiles_registry(reg)
+    return profile_id
+
+
+def add_orientation_to_profile(profile_id, orientation):
+    reg = load_profiles_registry()
+    prof = reg["profiles"].setdefault(profile_id, {"name": profile_id, "orientations": []})
+    if orientation not in prof["orientations"]:
+        prof["orientations"].append(orientation)
+    save_profiles_registry(reg)
+
+
+def delete_profile(profile_id):
+    reg = load_profiles_registry()
+    reg["profiles"].pop(profile_id, None)
+    if reg.get("last_used") == profile_id:
+        remaining = list(reg["profiles"].keys())
+        reg["last_used"] = remaining[0] if remaining else None
+    save_profiles_registry(reg)
+    d = _profile_dir(profile_id)
+    if os.path.isdir(d):
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def has_any_usable_profile():
+    for profile_id, _name, orientations in list_profiles():
+        if any(profile_has_usable_orientation(profile_id, o) for o in orientations):
+            return True
+    return False
+
+
+def usable_orientations(profile_id):
+    return [o for o in profile_orientations(profile_id) if profile_has_usable_orientation(profile_id, o)]
+
+
+def describe_orientations(orientations):
+    if set(orientations) == {"landscape", "portrait"}:
+        return "Landscape + Portrait"
+    if list(orientations) == ["landscape"]:
+        return "Landscape only"
+    if list(orientations) == ["portrait"]:
+        return "Portrait only"
+    return ", ".join(orientations) if orientations else "no overlays yet"
+
+
+# ----------------------------------------------------------------------
+# Importing profiles from the old stand-alone tool's folder
+# ----------------------------------------------------------------------
+def legacy_profiles_in(folder):
+    """Profiles found in an old upload-templater folder: [(id, name, orientations)].
+
+    Looks for <folder>/profiles.json + <folder>/profiles/<id>/. Profiles listed
+    in profiles.json without a folder on disk are ignored."""
+    reg = _read_registry(os.path.join(folder, "profiles.json"))
+    out = []
+    for pid, info in reg["profiles"].items():
+        if os.path.isdir(os.path.join(folder, "profiles", pid)):
+            out.append((pid, info.get("name", pid), list(info.get("orientations", []))))
+    return out
+
+
+def import_legacy_profiles(folder, replace_existing=False):
+    """Copy profiles from an old upload-templater folder into the data folder.
+
+    A profile whose id already exists is replaced only if replace_existing,
+    otherwise skipped. Returns (imported_names, skipped_names)."""
+    reg = _seed_if_needed()
+    imported, skipped = [], []
+    for pid, name, orientations in legacy_profiles_in(folder):
+        if pid in reg["profiles"] and not replace_existing:
+            skipped.append(name)
+            continue
+        dest = _profile_dir(pid)
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+        shutil.copytree(os.path.join(folder, "profiles", pid), dest)
+        reg["profiles"][pid] = {"name": name, "orientations": orientations}
+        imported.append(name)
+    save_profiles_registry(reg)
+    return imported, skipped
+
+
+# ----------------------------------------------------------------------
+# Per-profile paths
+# ----------------------------------------------------------------------
+def _profile_dir(profile_id):
+    return os.path.join(_profiles_dir(), profile_id)
+
+
+def _profile_overlay_dir(profile_id):
+    return os.path.join(_profile_dir(profile_id), "overlays")
+
+
+def _profile_zones_path(profile_id):
+    return os.path.join(_profile_dir(profile_id), "zones.json")
+
+
+def _profile_overlay_file(profile_id, part, orientation):
+    return os.path.join(_profile_overlay_dir(profile_id), f"{part}_{orientation}.png")
+
+
+def profile_has_usable_orientation(profile_id, orientation):
+    if orientation not in profile_orientations(profile_id):
+        return False
+    h = _profile_overlay_file(profile_id, "header", orientation)
+    b = _profile_overlay_file(profile_id, "banner", orientation)
+    return os.path.isfile(h) and os.path.isfile(b)
+
+
+def profile_overlay_path(profile_id, part, orientation):
+    """Public accessor for a profile's header/banner file path."""
+    return _profile_overlay_file(profile_id, part, orientation)
+
+
+def set_profile_overlay(profile_id, orientation, part, src_path):
+    """Copies src_path into this profile's overlays folder. Resets the
+    saved text zone if replacing a banner, since new artwork likely has
+    the ribbon in a different spot."""
+    os.makedirs(_profile_overlay_dir(profile_id), exist_ok=True)
+    dest = _profile_overlay_file(profile_id, part, orientation)
+    shutil.copyfile(src_path, dest)
+    if part == "banner":
+        profile_reset_zone(profile_id, orientation)
+    return dest
+
+
+def has_transparency(path):
+    """True if the image looks like it has real transparency.
+    Used to warn (not block) when someone uploads a flattened PNG that
+    would cover the whole photo instead of just showing a ribbon shape."""
+    try:
+        with Image.open(path) as img:
+            if img.mode != "RGBA":
+                return False
+            return img.getchannel("A").getextrema()[0] < 255
+    except Exception:
+        return True  # unknown - don't block on a read error
+
+
+# ----------------------------------------------------------------------
+# Per-profile text zone persistence
+# ----------------------------------------------------------------------
+def profile_load_zones(profile_id):
+    zones = _read_json(_profile_zones_path(profile_id), {})
+    return zones if isinstance(zones, dict) else {}
+
+
+def profile_save_zone(profile_id, orientation, box):
+    zones = profile_load_zones(profile_id)
+    zones[orientation] = [int(v) for v in box]
+    try:
+        _write_json(_profile_zones_path(profile_id), zones)
+        return True
+    except OSError:
+        return False
+
+
+def profile_reset_zone(profile_id, orientation):
+    zones = profile_load_zones(profile_id)
+    if orientation in zones:
+        del zones[orientation]
+        try:
+            _write_json(_profile_zones_path(profile_id), zones)
+        except OSError:
+            pass
+
+
+def profile_get_zone(profile_id, orientation, image_size=None):
+    """Returns the effective safe box: a custom saved zone if one exists,
+    otherwise a sensible default. image_size (banner's own w,h) is used
+    to compute a generic relative fallback for brand new profiles that
+    haven't had a zone drawn yet."""
+    zones = profile_load_zones(profile_id)
+    if orientation in zones:
+        return tuple(zones[orientation])
+    return profile_default_zone(profile_id, orientation, image_size)
+
+
+def profile_default_zone(profile_id, orientation, image_size=None):
+    """The zone 'Reset to Default' should revert to - the built-in MNO
+    measurements for that profile, or the generic relative fallback for
+    any other profile."""
+    if profile_id == BUILTIN_PROFILE_ID and orientation in DEFAULT_RIBBON_SAFE_BOX:
+        return DEFAULT_RIBBON_SAFE_BOX[orientation]
+    if image_size:
+        w, h = image_size
+        l, t, r, b = GENERIC_FALLBACK_RATIO
+        return (int(w * l), int(h * t), int(w * r), int(h * b))
+    return None
+
+
+# ----------------------------------------------------------------------
+# File helpers
+# ----------------------------------------------------------------------
+def list_supported_files(input_dir):
+    return sorted(
+        f for f in os.listdir(input_dir)
+        if os.path.splitext(f)[1].lower() in SUPPORTED_EXTS
+        and os.path.isfile(os.path.join(input_dir, f))
+    )
+
+
+def compute_output_filename(fname):
+    """HEIC/HEIF inputs are always saved out as .jpg; everything else
+    keeps its original filename."""
+    if os.path.splitext(fname)[1].lower() in HEIC_EXTS:
+        return os.path.splitext(fname)[0] + ".jpg"
+    return fname
+
+
+def find_existing_conflicts(input_dir, output_dir):
+    """Returns the list of output filenames that would be overwritten
+    if a batch were run right now."""
+    if not os.path.isdir(output_dir):
+        return []
+    return [compute_output_filename(f) for f in list_supported_files(input_dir)
+            if os.path.isfile(os.path.join(output_dir, compute_output_filename(f)))]
+
+
+def get_orientation(img_size):
+    w, h = img_size
+    return "landscape" if w >= h else "portrait"
+
+
+# ----------------------------------------------------------------------
+# Core image logic
+# ----------------------------------------------------------------------
+def load_overlay(path):
+    with Image.open(path) as im:
+        return im.convert("RGBA")
+
+
+def fit_lines_to_box(lines, box_w, box_h, font_file,
+                     max_size=200, min_size=16, line_spacing=1.25):
+    """Find the largest font size where every line fits box_w and the
+    whole text block fits box_h. Returns (font, line_height)."""
+    draw = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    for size in range(max_size, min_size - 1, -2):
+        font = ImageFont.truetype(font_file, size)
+        line_height = int(size * line_spacing)
+        total_h = line_height * len(lines)
+        max_line_w = 0
+        for line in lines:
+            bbox = draw.textbbox((0, 0), line, font=font)
+            max_line_w = max(max_line_w, bbox[2] - bbox[0])
+        if max_line_w <= box_w and total_h <= box_h:
+            return font, line_height
+    return ImageFont.truetype(font_file, min_size), int(min_size * line_spacing)
+
+
+def render_banner_with_text(banner_overlay, safe_box, event_lines, font_file=None):
+    """Returns a NEW banner image (copy) with the event title text drawn
+    centered inside the ribbon's safe box. Text is auto-sized so it can
+    never overflow outside safe_box."""
+    font_file = font_file or font_path()
+    banner = banner_overlay.copy()
+    left, top, right, bottom = safe_box
+    box_w = right - left
+    box_h = bottom - top
+
+    lines = [ln.strip() for ln in event_lines if ln.strip()]
+    if not lines:
+        return banner
+
+    font, line_height = fit_lines_to_box(lines, box_w, box_h, font_file)
+    draw = ImageDraw.Draw(banner)
+    y = top + (box_h - line_height * len(lines)) // 2
+    for line in lines:
+        bbox = draw.textbbox((0, 0), line, font=font)
+        x = left + (box_w - (bbox[2] - bbox[0])) // 2
+        sx, sy = SHADOW_OFFSET
+        draw.text((x + sx, y + sy), line, font=font, fill=SHADOW_COLOR)
+        draw.text((x, y), line, font=font, fill=TEXT_COLOR)
+        y += line_height
+    return banner
+
+
+def scaled_overlay(overlay, target_width):
+    scale = target_width / overlay.width
+    return overlay.resize((target_width, max(1, round(overlay.height * scale))), Image.LANCZOS)
+
+
+def apply_overlays(photo_path, overlay_sets, output_path, jpeg_quality=95, max_width=None):
+    with Image.open(photo_path) as im:
+        base = im.convert("RGBA")
+    w, h = base.size
+    orientation = get_orientation((w, h))
+    if orientation not in overlay_sets:
+        raise ValueError(f"active profile has no {orientation} overlay")
+
+    header_overlay, banner_overlay = overlay_sets[orientation]
+    if header_overlay is not None:
+        base.alpha_composite(scaled_overlay(header_overlay, w), (0, 0))
+    if banner_overlay is not None:
+        banner = scaled_overlay(banner_overlay, w)
+        base.alpha_composite(banner, (0, h - banner.height))
+
+    if max_width and base.width > max_width:
+        scale = max_width / base.width
+        base = base.resize((max_width, max(1, round(base.height * scale))), Image.LANCZOS)
+
+    ext = os.path.splitext(output_path)[1].lower()
+    if ext in (".jpg", ".jpeg") + HEIC_EXTS:
+        if ext in HEIC_EXTS:
+            output_path = os.path.splitext(output_path)[0] + ".jpg"
+        base.convert("RGB").save(output_path, quality=jpeg_quality)
+    else:
+        base.save(output_path)
+    return output_path
+
+
+def build_overlay_sets(event_lines, profile_id):
+    """Loads header/banner overlays for whichever orientations this
+    profile actually has, and bakes the event title into each banner's
+    ribbon. Orientations the profile doesn't support simply aren't
+    included in the returned dict."""
+    sets = {}
+    for orientation in usable_orientations(profile_id):
+        header = load_overlay(_profile_overlay_file(profile_id, "header", orientation))
+        banner_raw = load_overlay(_profile_overlay_file(profile_id, "banner", orientation))
+        safe_box = profile_get_zone(profile_id, orientation, image_size=banner_raw.size)
+        sets[orientation] = (header, render_banner_with_text(banner_raw, safe_box, event_lines))
+    return sets
+
+
+def _usable_files(input_dir):
+    files = list_supported_files(input_dir)
+    if not HEIC_SUPPORTED:
+        files = [f for f in files if os.path.splitext(f)[1].lower() not in HEIC_EXTS]
+    return files
+
+
+def generate_preview(input_dir, event_lines, profile_id, max_width=None):
+    """Watermarks the FIRST photo in input_dir whose orientation this
+    profile actually supports, into a temp file.
+    Returns (temp_path, source_file_name), or (None, None) if nothing usable."""
+    files = _usable_files(input_dir)
+    if not files:
+        return None, None
+    overlay_sets = build_overlay_sets(event_lines, profile_id)
+    if not overlay_sets:
+        return None, None
+    for fname in files:
+        try:
+            with Image.open(os.path.join(input_dir, fname)) as im:
+                orientation = get_orientation(im.size)
+        except Exception:
+            continue
+        if orientation in overlay_sets:
+            out_path = os.path.join(tempfile.gettempdir(), "eventkit_preview_" + compute_output_filename(fname))
+            return apply_overlays(os.path.join(input_dir, fname), overlay_sets, out_path,
+                                  max_width=max_width), fname
+    return None, None
+
+
+def run_batch(input_dir, output_dir, event_lines, profile_id, log=print,
+              progress_callback=None, max_width=None, should_stop=None):
+    """Watermark every supported photo in input_dir into output_dir.
+
+    Returns (ok, skipped, failed) counts. Raises Cancelled if should_stop()
+    turns True, and ValueError when there is nothing it can do (the message
+    says why). Originals are never modified."""
+    overlay_sets = build_overlay_sets(event_lines, profile_id)
+    if not overlay_sets:
+        raise ValueError("The selected profile has no usable overlay images yet. "
+                         "Add header and banner images for it in Manage profiles.")
+
+    files = list_supported_files(input_dir)
+    heic_files = [f for f in files if os.path.splitext(f)[1].lower() in HEIC_EXTS]
+    if heic_files and not HEIC_SUPPORTED:
+        log(f"Found {len(heic_files)} HEIC file(s), but HEIC support (pillow-heif) is not installed; "
+            "skipping them.")
+        files = [f for f in files if f not in heic_files]
+    if not files:
+        raise ValueError("No supported image files found in that folder.")
+
+    os.makedirs(output_dir, exist_ok=True)
+    supported_orientations = set(overlay_sets)
+    total = len(files)
+    log(f"Found {total} photo(s). Processing...")
+    ok = skipped = failed = 0
+    for i, fname in enumerate(files, start=1):
+        if should_stop and should_stop():
+            log(f"Cancelled. {ok} watermarked before stopping.")
+            raise Cancelled()
+        if progress_callback:
+            progress_callback(i, total, fname)
+        in_path = os.path.join(input_dir, fname)
+        try:
+            with Image.open(in_path) as im:
+                orientation = get_orientation(im.size)
+            if orientation not in supported_orientations:
+                log(f"  skipped: {fname} (active profile has no {orientation} overlay)")
+                skipped += 1
+                continue
+            apply_overlays(in_path, overlay_sets, os.path.join(output_dir, fname), max_width=max_width)
+            log(f"  done: {fname}")
+            ok += 1
+        except Exception as e:
+            log(f"  FAILED: {fname} ({e})")
+            failed += 1
+
+    log(f"Finished. {ok} watermarked, {skipped} skipped, {failed} failed.")
+    log(f"Saved to: {output_dir}")
+    return ok, skipped, failed

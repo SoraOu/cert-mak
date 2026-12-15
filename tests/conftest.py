@@ -8,8 +8,8 @@ import pytest
 warnings.filterwarnings("ignore")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from certmaker import defaults  # noqa: E402
-from certmaker.engine.pdf import fitz  # noqa: E402
+from eventkit.certificates import defaults  # noqa: E402
+from eventkit.certificates.engine.pdf import fitz  # noqa: E402
 
 
 @pytest.fixture(scope="session")

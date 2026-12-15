@@ -1,7 +1,13 @@
-"""Light / dark theme (Fusion style + palette + a little stylesheet)."""
+"""Light / dark theme (Fusion style + palette + a little stylesheet).
 
+The theme is app-wide: call set_dark() and every tool hears about it through
+hub().changed, so panels that paint their own colors can follow along."""
+
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
+
+from . import icons
 
 ACCENT = "#3B6FED"
 
@@ -117,6 +123,17 @@ def _qss(c):
     QLabel#muted { color: %(muted)s; }
     QLabel#navname { font-weight: 600; }
     QWidget#navbar { background: %(panel)s; border-bottom: 1px solid %(border)s; }
+
+    QWidget#home { background: %(window)s; }
+    QLabel#hometitle { font-size: 26px; font-weight: 700; }
+    QPushButton#tile { background: %(panel)s; border: 1px solid %(border)s; border-radius: 14px;
+                       padding: 22px; text-align: left; }
+    QPushButton#tile:hover { border: 1px solid %(accent)s; background: %(hover)s; }
+    QLabel#tiletitle { font-size: 17px; font-weight: 700; background: transparent; }
+    QLabel#tiletext { color: %(muted)s; background: transparent; }
+    QPlainTextEdit#log { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
+    QLabel#banner { background: #fff3cd; color: #5c4a1a; border: 1px solid #f0d98c; border-radius: 6px;
+                    padding: 7px 10px; }
     """ % c
 
 
@@ -125,4 +142,37 @@ def apply(app: QApplication, dark: bool):
     app.setStyle("Fusion")
     app.setPalette(_palette(c))
     app.setStyleSheet(_qss(c))
+    return c
+
+
+class _Hub(QObject):
+    changed = Signal(dict)   # the new color dict
+
+
+_hub = None
+_dark = False
+
+
+def hub():
+    global _hub
+    if _hub is None:
+        _hub = _Hub()
+    return _hub
+
+
+def is_dark():
+    return _dark
+
+
+def current():
+    return colors(_dark)
+
+
+def set_dark(on):
+    """Apply light/dark to the whole app and tell every listener."""
+    global _dark
+    _dark = bool(on)
+    c = apply(QApplication.instance(), _dark)
+    icons.set_color(c["icon"])
+    hub().changed.emit(c)
     return c

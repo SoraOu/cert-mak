@@ -1,36 +1,38 @@
-"""Main application window."""
+"""Certificates tool window (shown inside the Event Toolkit shell)."""
 
 import copy
 import os
 import re
 
-from PySide6.QtCore import QStandardPaths, Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QImage, QKeySequence
-from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QHBoxLayout, QInputDialog,
+from PySide6.QtWidgets import (QDialog, QDockWidget, QFileDialog, QHBoxLayout, QInputDialog,
                                QLabel, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QToolBar,
                                QToolButton, QVBoxLayout, QWidget)
 
-from .. import __version__, paths
+from ... import __version__, paths
 from .. import people as P
 from ..defaults import CERT_TYPES, SAMPLE_NAME
 from ..engine import fonts as F
 from ..engine import render as R
 from ..names_io import read_table
 from ..settings import load_settings, save_settings
-from . import icons, theme
+from ...ui import icons, theme
 from .import_dialog import ImportDialog
 from .names_panel import NamesPanel
 from .preview import PreviewView
 from .properties import PropertiesPanel
 from .sidebar import Sidebar
-from .widgets import Toast
+from ...ui.widgets import Toast
 from .worker import ExportWorker
 
 NAME_EXTS = (".txt", ".csv", ".xlsx")
 FONT_EXTS = (".ttf", ".otf")
 
 
-class MainWindow(QMainWindow):
+class CertificatesWindow(QMainWindow):
+    home_requested = Signal()
+
     def __init__(self):
         super().__init__()
         self.certs, self.people_by_cert, self.active, self.ui = load_settings()
@@ -43,8 +45,7 @@ class MainWindow(QMainWindow):
         self._last_output = ""
         self._render_scale = 2.0
 
-        c = theme.apply(QApplication.instance(), self.ui.get("dark", False))
-        icons.set_color(c["icon"])
+        c = theme.current()
 
         self.setAcceptDrops(True)
         self.resize(1440, 880)
@@ -97,6 +98,7 @@ class MainWindow(QMainWindow):
 
         self.sidebar.set_certs(list(self.certs), self.active)
         self.load_cert(self.active)
+        theme.hub().changed.connect(self._on_theme)
         QTimer.singleShot(0, self.refresh_preview)
 
     # ================================================================ build
@@ -126,7 +128,9 @@ class MainWindow(QMainWindow):
                                          "One PDF per person, named after them, in a folder")
         self.act_folder = self._act("Open data folder", "mdi6.folder-open-outline", self.open_data_folder,
                                     tip="Where settings, imported templates and fonts are stored")
-        self.act_quit = self._act("Quit", None, self.close, "Ctrl+Q")
+        self.act_home = self._act("Home", "mdi6.home-outline", self.home_requested.emit, "Ctrl+Shift+H",
+                                  "Back to the Event Toolkit home screen")
+        self.act_quit = self._act("Quit", None, lambda: self.window().close(), "Ctrl+Q")
         self.act_fit = self._act("Fit to window", "mdi6.fit-to-screen-outline", self.view.fit, "Ctrl+0")
         self.act_zin = self._act("Zoom in", "mdi6.magnify-plus-outline", self.view.zoom_in, QKeySequence.ZoomIn)
         self.act_zout = self._act("Zoom out", "mdi6.magnify-minus-outline", self.view.zoom_out, QKeySequence.ZoomOut)
@@ -135,15 +139,17 @@ class MainWindow(QMainWindow):
         self.act_guide.setChecked(True)
         self.act_dark = self._act("Dark mode", "mdi6.weather-night", self.set_dark, checkable=True)
         self.act_dark.blockSignals(True)  # restoring the saved state must not trigger set_dark yet
-        self.act_dark.setChecked(bool(self.ui.get("dark", False)))
+        self.act_dark.setChecked(theme.is_dark())
         self.act_dark.blockSignals(False)
         self.act_prev = self._act("Previous name", "mdi6.chevron-left", lambda: self.step_preview(-1), "Alt+Left")
         self.act_next = self._act("Next name", "mdi6.chevron-right", lambda: self.step_preview(1), "Alt+Right")
-        self.act_about = self._act("About Certificate Maker", None, self.about)
+        self.act_about = self._act("About Event Toolkit", None, self.about)
 
     def _build_menus(self):
         mb = self.menuBar()
         m = mb.addMenu("&File")
+        m.addAction(self.act_home)
+        m.addSeparator()
         m.addAction(self.act_load)
         m.addSeparator()
         m.addAction(self.act_export)
@@ -170,6 +176,8 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.addToolBar(tb)
+        tb.addAction(self.act_home)
+        tb.addSeparator()
         tb.addAction(self.act_load)
         tb.addSeparator()
         tb.addAction(self.act_export)
@@ -276,7 +284,7 @@ class MainWindow(QMainWindow):
             self.names.set_people(self.people_by_cert.get(name) or P.empty())
             self.sidebar.set_delete_enabled(name not in CERT_TYPES)
             self.view.set_name_point(float(c["name_x"]), float(c["name_y"]))
-            self.setWindowTitle("%s — %s" % (name, paths.APP_TITLE))
+            self.setWindowTitle("%s — Certificates" % name)
         finally:
             self._loading = False
 
@@ -612,20 +620,22 @@ class MainWindow(QMainWindow):
 
     # ================================================================== misc
     def set_dark(self, on):
-        c = theme.apply(QApplication.instance(), on)
-        icons.set_color(c["icon"])
+        theme.set_dark(on)   # app-wide; _on_theme repaints this window
+
+    def _on_theme(self, c):
         self.view.set_background(c["canvas"])
-        self.ui["dark"] = bool(on)
-        self.schedule_save()
+        self.act_dark.blockSignals(True)
+        self.act_dark.setChecked(theme.is_dark())
+        self.act_dark.blockSignals(False)
 
     def open_data_folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(paths.user_data_dir()))
 
     def about(self):
         QMessageBox.about(
-            self, "About Certificate Maker",
-            "<h3>Certificate Maker %s</h3>"
-            "<p>Bulk certificate generation for MNO Mogpog.</p>"
+            self, "About Event Toolkit",
+            "<h3>Event Toolkit %s</h3>"
+            "<p>Bulk certificates and event photo watermarks.</p>"
             "<p><b>Data folder</b><br>%s</p>"
             "<p>Put template PDFs in <code>templates/</code> and fonts in <code>fonts/</code> inside it "
             "(or just drag them onto the window).</p>" % (__version__, paths.user_data_dir()))
@@ -656,10 +666,17 @@ class MainWindow(QMainWindow):
                 self.toast.show_message("Font added: %s" % name, "success")
         e.acceptProposedAction()
 
-    def closeEvent(self, e):
-        if self._thread is not None and self._thread.isRunning():
+    def is_busy(self):
+        return self._thread is not None and self._thread.isRunning()
+
+    def shutdown(self):
+        """Stop a running export and save. Called by the shell before the app quits."""
+        if self.is_busy():
             self._worker.cancel()
             self._thread.quit()
             self._thread.wait(8000)
         self.save_now()
+
+    def closeEvent(self, e):
+        self.shutdown()
         e.accept()

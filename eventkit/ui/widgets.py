@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (QColorDialog, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QWidget)
 
-from ..engine.text import normalize_hex, valid_hex
+from ..certificates.engine.text import normalize_hex, valid_hex
 
 
 class ColorField(QWidget):

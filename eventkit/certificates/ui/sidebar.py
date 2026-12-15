@@ -3,8 +3,8 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
 
-from . import icons
-from .widgets import muted_label, section_label
+from ...ui import icons
+from ...ui.widgets import muted_label, section_label
 
 
 class Sidebar(QWidget):

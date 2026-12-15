@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHe
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import people as P
-from . import icons
-from .widgets import section_label
+from ...ui import icons
+from ...ui.widgets import section_label
 
 
 class DefaultDelegate(QStyledItemDelegate):

@@ -4,7 +4,8 @@ import copy
 import json
 import os
 
-from . import paths, people as P
+from .. import paths
+from . import people as P
 from .defaults import CERT_TYPES, UI_KEYS
 
 

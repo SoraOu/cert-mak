@@ -10,11 +10,11 @@ from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QFormLayo
                                QHBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from .. import paths
+from ... import paths
 from ..defaults import GIVEN_STYLES, SIG_STYLES
 from ..engine import fonts as F
-from . import icons
-from .widgets import BoldHighlighter, ColorField, muted_label, scrolled, section_label
+from ...ui import icons
+from ...ui.widgets import BoldHighlighter, ColorField, muted_label, scrolled, section_label
 
 DEFAULT_FONT = "(default)"
 

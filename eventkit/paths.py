@@ -1,17 +1,23 @@
 """Where things live: the app folder, bundled resources, and per-user data.
 
-User data (settings, imported templates and fonts) goes in the user's AppData
-folder so the app works when installed somewhere read-only (e.g. Program Files).
-Templates and fonts are also searched next to the app, so files dropped beside
-the old script keep working.
+User data (settings, imported templates and fonts, watermark profiles) goes in
+the user's AppData folder so the app works when installed somewhere read-only
+(e.g. Program Files). Templates and fonts are also searched next to the app, so
+files dropped beside the old script keep working.
+
+The app used to be "Certificate Maker" with its own AppData folder; on first
+launch that folder's contents are copied into the new one (the old folder is
+left untouched).
 """
 
 import os
 import shutil
 import sys
 
-APP_ID = "CertificateMaker"
-APP_TITLE = "Certificate Maker"
+APP_ID = "EventToolkit"
+APP_TITLE = "Event Toolkit"
+LEGACY_APP_ID = "CertificateMaker"
+_MIGRATION_MARKER = ".migrated_from_certificate_maker"
 
 
 def app_dir():
@@ -26,14 +32,50 @@ def bundle_dir():
     return getattr(sys, "_MEIPASS", app_dir())
 
 
-def user_data_dir():
+def _platform_data_dir(app_id, fallback):
     try:
         from platformdirs import user_data_dir as _ud
-        d = _ud(APP_ID, appauthor=False)
+        return _ud(app_id, appauthor=False)
     except Exception:
-        d = os.path.join(os.path.expanduser("~"), ".certificate_maker")
+        return os.path.join(os.path.expanduser("~"), fallback)
+
+
+def user_data_dir():
+    d = _platform_data_dir(APP_ID, ".event_toolkit")
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def legacy_user_data_dir():
+    """AppData folder used while the app was called Certificate Maker."""
+    return _platform_data_dir(LEGACY_APP_ID, ".certificate_maker")
+
+
+def migrate_legacy_data(old=None, new=None):
+    """Copy the old Certificate Maker data folder into the new one, once.
+
+    Files already in the new folder are never overwritten. Returns True if
+    anything was copied."""
+    old = old or legacy_user_data_dir()
+    new = new or user_data_dir()
+    marker = os.path.join(new, _MIGRATION_MARKER)
+    if os.path.exists(marker):
+        return False
+    copied = False
+    if os.path.isdir(old) and os.path.normcase(os.path.abspath(old)) != os.path.normcase(os.path.abspath(new)):
+        for root, _dirs, files in os.walk(old):
+            rel = os.path.relpath(root, old)
+            dest_root = new if rel == "." else os.path.join(new, rel)
+            os.makedirs(dest_root, exist_ok=True)
+            for name in files:
+                dest = os.path.join(dest_root, name)
+                if not os.path.exists(dest):
+                    shutil.copy2(os.path.join(root, name), dest)
+                    copied = True
+    os.makedirs(new, exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write("Certificate Maker data was copied here from: %s\n" % old)
+    return copied
 
 
 def user_dir(kind):
@@ -46,6 +88,21 @@ def user_dir(kind):
 def ensure_user_folders():
     user_dir("templates")
     user_dir("fonts")
+    user_dir("watermark")
+
+
+def prefs_file():
+    """App-wide preferences (theme, last tool) - separate from each tool's settings."""
+    return os.path.join(user_data_dir(), "app.json")
+
+
+def bundled_path(*parts):
+    """A file shipped with the app (bundle first, then the app folder), or None."""
+    for base in (bundle_dir(), app_dir()):
+        p = os.path.join(base, *parts)
+        if os.path.exists(p):
+            return p
+    return None
 
 
 def settings_file():
