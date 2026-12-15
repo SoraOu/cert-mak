@@ -1,6 +1,6 @@
 """Photo Watermark tool window (shown inside the Event Toolkit shell).
 
-Pick a profile, type the event title, pick a photos folder, Apply watermark.
+Pick a profile, type the captions (event title, date, ...), pick a photos folder, Apply watermark.
 Every photo gets the profile's header on top and the banner (with the title
 fitted inside its ribbon) at the bottom. Originals are never modified.
 """
@@ -92,7 +92,7 @@ class WatermarkWindow(QMainWindow):
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(1200)
         self._save_timer.timeout.connect(self.persist_settings)
-        for sig in (self.title_edit.textChanged, self.in_edit.textChanged, self.out_edit.textChanged,
+        for sig in (self.in_edit.textChanged, self.out_edit.textChanged,
                     self.resize_check.toggled, self.width_spin.valueChanged):
             sig.connect(lambda *_: self._save_timer.start())
 
@@ -200,12 +200,19 @@ class WatermarkWindow(QMainWindow):
             lay.addWidget(heic)
 
         lay.addSpacing(8)
-        lay.addWidget(section_label("Event title"))
-        lay.addWidget(muted_label("Goes inside the banner ribbon. Press Enter for a line break; "
-                                  "the text shrinks to fit either way."))
-        self.title_edit = QPlainTextEdit(self.settings.get("last_event_title", ""))
-        self.title_edit.setFixedHeight(84)
-        lay.addWidget(self.title_edit)
+        lay.addWidget(section_label("Captions"))
+        lay.addWidget(muted_label("Each goes in its own box on the banner (set the boxes in Manage profiles). "
+                                  "Press Enter for a line break; the text shrinks to fit either way. "
+                                  "Leave one empty to skip it."))
+        self.captions_box = QWidget()
+        self.captions_form = QVBoxLayout(self.captions_box)
+        self.captions_form.setContentsMargins(0, 0, 0, 0)
+        self.captions_form.setSpacing(4)
+        self.caption_edits = {}     # {caption_id: QPlainTextEdit} for the selected profile
+        texts = self.settings.get("caption_texts")
+        self._caption_texts = dict(texts) if isinstance(texts, dict) else {}
+        self._caption_texts.setdefault(core.TITLE_ID, self.settings.get("last_event_title", ""))
+        lay.addWidget(self.captions_box)
 
         lay.addSpacing(8)
         lay.addWidget(section_label("Folders"))
@@ -323,11 +330,44 @@ class WatermarkWindow(QMainWindow):
     def active_profile_id(self):
         return self.profile_combo.currentData()
 
+    def build_caption_fields(self):
+        """One text field per caption of the selected profile. Typed text is kept
+        by caption id, so switching profiles back and forth doesn't lose it."""
+        self._remember_caption_texts()
+        while self.captions_form.count():
+            item = self.captions_form.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self.caption_edits = {}
+        pid = self.active_profile_id()
+        caps = core.profile_captions(pid) if pid else []
+        for cap in caps:
+            label = QLabel(cap["label"])
+            label.setObjectName("fieldLabel")
+            self.captions_form.addWidget(label)
+            edit = QPlainTextEdit(self._caption_texts.get(cap["id"], ""))
+            edit.setFixedHeight(84 if cap["id"] == core.TITLE_ID or len(caps) == 1 else 56)
+            edit.setPlaceholderText("%s (optional)" % cap["label"] if len(caps) > 1 else cap["label"])
+            edit.textChanged.connect(self._save_timer.start)
+            self.captions_form.addWidget(edit)
+            self.caption_edits[cap["id"]] = edit
+        if self.is_busy():
+            self.captions_box.setEnabled(False)
+
+    def _remember_caption_texts(self):
+        for cid, edit in self.caption_edits.items():
+            self._caption_texts[cid] = edit.toPlainText().strip()
+
+    def caption_texts(self):
+        """{caption_id: text} for the selected profile's captions."""
+        return {cid: e.toPlainText().strip() for cid, e in self.caption_edits.items()}
+
     def on_profile_change(self, *_):
         pid = self.active_profile_id()
         if not pid:
             return
         core.set_last_used_profile(pid)
+        self.build_caption_fields()
         usable = core.usable_orientations(pid)
         if usable:
             self.profile_info.setText("This profile supports: %s" % core.describe_orientations(usable))
@@ -398,15 +438,15 @@ class WatermarkWindow(QMainWindow):
         if folder:
             self.out_edit.setText(os.path.normpath(folder))
 
-    def event_lines(self):
-        return self.title_edit.toPlainText().strip().split("\n")
 
     def max_width(self):
         return self.width_spin.value() if self.resize_check.isChecked() else None
 
     def persist_settings(self):
+        self._remember_caption_texts()
         self.settings.update({
-            "last_event_title": self.title_edit.toPlainText().strip(),
+            "caption_texts": dict(self._caption_texts),
+            "last_event_title": self._caption_texts.get(core.TITLE_ID, ""),
             "last_input_dir": self.in_edit.text().strip(),
             "last_output_dir": self.out_edit.text().strip(),
             "resize_enabled": self.resize_check.isChecked(),
@@ -443,7 +483,7 @@ class WatermarkWindow(QMainWindow):
         self.preview.clear_image()
         self.preview.setText("Generating preview…")
         self._preview_thread = QThread(self)
-        self._preview_worker = PreviewWorker(in_dir, self.event_lines(), self.active_profile_id(), self.max_width())
+        self._preview_worker = PreviewWorker(in_dir, self.caption_texts(), self.active_profile_id(), self.max_width())
         self._preview_worker.moveToThread(self._preview_thread)
         self._preview_thread.started.connect(self._preview_worker.run)
         self._preview_worker.done.connect(self.on_preview_done)
@@ -483,8 +523,8 @@ class WatermarkWindow(QMainWindow):
         if not out_dir:
             out_dir = os.path.join(in_dir, "watermarked")
             self.out_edit.setText(out_dir)
-        if not self.title_edit.toPlainText().strip():
-            QMessageBox.warning(self, "Missing event title", "Please type an event title.")
+        if not any(self.caption_texts().values()):
+            QMessageBox.warning(self, "Missing caption", "Please type at least one caption (e.g. the event title).")
             return
         files = core.list_supported_files(in_dir)
         if not files:
@@ -509,7 +549,7 @@ class WatermarkWindow(QMainWindow):
         self._set_busy(True)
 
         self._thread = QThread(self)
-        self._worker = BatchWorker(in_dir, out_dir, self.event_lines(), self.active_profile_id(), self.max_width())
+        self._worker = BatchWorker(in_dir, out_dir, self.caption_texts(), self.active_profile_id(), self.max_width())
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.log.connect(self.log)
@@ -550,7 +590,7 @@ class WatermarkWindow(QMainWindow):
         self.progress.setVisible(True)
         self.btn_cancel.setVisible(busy)
         self.btn_cancel.setEnabled(busy)
-        for w in (self.profile_combo, self.title_edit, self.in_edit, self.out_edit, self.resize_check,
+        for w in (self.profile_combo, self.captions_box, self.in_edit, self.out_edit, self.resize_check,
                   self.width_spin):
             w.setEnabled(not busy)
         if not busy:

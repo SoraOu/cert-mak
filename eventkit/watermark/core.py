@@ -10,10 +10,19 @@ A "profile" is one department/office's own set of overlay artwork:
     <data>/profiles/<profile_id>/overlays/banner_landscape.png   (optional)
     <data>/profiles/<profile_id>/overlays/header_portrait.png    (optional)
     <data>/profiles/<profile_id>/overlays/banner_portrait.png    (optional)
-    <data>/profiles/<profile_id>/zones.json   (where the event text goes, per orientation)
+    <data>/profiles/<profile_id>/zones.json   (where each caption goes, per orientation)
 
 A profile can be landscape-only, portrait-only, or both. <data>/profiles.json
 is the registry of all profiles and which one was last used.
+
+CAPTIONS
+--------
+A profile has one or more captions (e.g. "Event title" and "Date"), shared by
+both orientations. Each caption has its own box per orientation, in banner
+image pixels, and an alignment inside that box. zones.json looks like
+    {"landscape": {"title": [l, t, r, b], "date": [l, t, r, b]}, ...}
+Older files with one box per orientation ({"landscape": [l, t, r, b]}) are read
+as the "title" caption, so existing profiles keep working.
 
 <data> is the "watermark" folder inside the app's data folder. On first use
 it is seeded with the profiles shipped in the app's watermark_profiles/ folder.
@@ -66,6 +75,7 @@ DEFAULT_SETTINGS = {
     "resize_enabled": False,
     "max_width": 1920,
     "last_profile_id": None,
+    "caption_texts": {},       # {caption_id: text}; the title also stays in last_event_title
 }
 
 
@@ -385,7 +395,7 @@ def set_profile_overlay(profile_id, orientation, part, src_path):
     dest = _profile_overlay_file(profile_id, part, orientation)
     shutil.copyfile(src_path, dest)
     if part == "banner":
-        profile_reset_zone(profile_id, orientation)
+        profile_reset_zone(profile_id, orientation)   # all captions: the ribbon likely moved
     return dest
 
 
@@ -403,42 +413,152 @@ def has_transparency(path):
 
 
 # ----------------------------------------------------------------------
-# Per-profile text zone persistence
+# Captions (named text boxes) per profile
 # ----------------------------------------------------------------------
-def profile_load_zones(profile_id):
-    zones = _read_json(_profile_zones_path(profile_id), {})
-    return zones if isinstance(zones, dict) else {}
+TITLE_ID = "title"
+ALIGNS = ("center", "left", "right")
 
 
-def profile_save_zone(profile_id, orientation, box):
+def _default_captions():
+    return [{"id": TITLE_ID, "label": "Event title", "align": "center"}]
+
+
+def _clean_captions(raw):
+    out, seen = [], set()
+    for c in raw if isinstance(raw, list) else []:
+        if not isinstance(c, dict) or not c.get("id") or c["id"] in seen:
+            continue
+        seen.add(c["id"])
+        out.append({"id": str(c["id"]), "label": str(c.get("label") or c["id"]),
+                    "align": c.get("align") if c.get("align") in ALIGNS else "center"})
+    return out or _default_captions()
+
+
+def profile_captions(profile_id):
+    """[{"id", "label", "align"}, ...] in display order (always at least one)."""
+    reg = load_profiles_registry()
+    return _clean_captions(reg["profiles"].get(profile_id, {}).get("captions"))
+
+
+def _save_captions(profile_id, captions):
+    reg = load_profiles_registry()
+    reg["profiles"].setdefault(profile_id, {"name": profile_id, "orientations": []})["captions"] = captions
+    save_profiles_registry(reg)
+
+
+def add_caption(profile_id, label, align="center"):
+    """Adds a caption at the end; returns its id."""
+    caps = profile_captions(profile_id)
+    cid = _unique_profile_id(slugify(label), {c["id"] for c in caps})
+    caps.append({"id": cid, "label": label.strip() or cid, "align": align if align in ALIGNS else "center"})
+    _save_captions(profile_id, caps)
+    return cid
+
+
+def rename_caption(profile_id, caption_id, label):
+    caps = profile_captions(profile_id)
+    for c in caps:
+        if c["id"] == caption_id and label.strip():
+            c["label"] = label.strip()
+    _save_captions(profile_id, caps)
+
+
+def set_caption_align(profile_id, caption_id, align):
+    caps = profile_captions(profile_id)
+    for c in caps:
+        if c["id"] == caption_id and align in ALIGNS:
+            c["align"] = align
+    _save_captions(profile_id, caps)
+
+
+def reorder_captions(profile_id, caption_ids):
+    """Put captions in the given id order (unknown ids ignored, missing ones kept at the end)."""
+    caps = profile_captions(profile_id)
+    by_id = {c["id"]: c for c in caps}
+    ordered = [by_id.pop(cid) for cid in caption_ids if cid in by_id]
+    _save_captions(profile_id, ordered + [c for c in caps if c["id"] in by_id])
+
+
+def delete_caption(profile_id, caption_id):
+    """Removes a caption and its boxes. A profile always keeps at least one."""
+    caps = [c for c in profile_captions(profile_id) if c["id"] != caption_id]
+    if not caps:
+        raise ValueError("A profile needs at least one caption.")
+    _save_captions(profile_id, caps)
     zones = profile_load_zones(profile_id)
-    zones[orientation] = [int(v) for v in box]
+    for boxes in zones.values():
+        boxes.pop(caption_id, None)
+    _write_zones(profile_id, zones)
+
+
+# ----------------------------------------------------------------------
+# Per-profile caption box persistence
+# ----------------------------------------------------------------------
+def _box(v):
     try:
-        _write_json(_profile_zones_path(profile_id), zones)
+        box = tuple(int(x) for x in v)
+        return box if len(box) == 4 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def profile_load_zones(profile_id):
+    """{orientation: {caption_id: (l, t, r, b)}} - old one-box files read as the title."""
+    raw = _read_json(_profile_zones_path(profile_id), {})
+    out = {}
+    for orientation, v in (raw.items() if isinstance(raw, dict) else ()):
+        if isinstance(v, list):                       # old format: the one event-title box
+            box = _box(v)
+            out[orientation] = {TITLE_ID: box} if box else {}
+        elif isinstance(v, dict):
+            out[orientation] = {cid: b for cid, b in ((k, _box(x)) for k, x in v.items()) if b}
+    return out
+
+
+def _write_zones(profile_id, zones):
+    try:
+        _write_json(_profile_zones_path(profile_id),
+                    {o: {cid: list(b) for cid, b in boxes.items()} for o, boxes in zones.items()})
         return True
     except OSError:
         return False
 
 
-def profile_reset_zone(profile_id, orientation):
+def profile_save_zone(profile_id, orientation, box, caption_id=TITLE_ID):
     zones = profile_load_zones(profile_id)
-    if orientation in zones:
+    zones.setdefault(orientation, {})[caption_id] = tuple(int(v) for v in box)
+    return _write_zones(profile_id, zones)
+
+
+def profile_save_zones(profile_id, orientation, boxes):
+    """Replace every caption box of one orientation: boxes = {caption_id: box}."""
+    zones = profile_load_zones(profile_id)
+    zones[orientation] = {cid: tuple(int(v) for v in b) for cid, b in boxes.items() if b}
+    return _write_zones(profile_id, zones)
+
+
+def profile_reset_zone(profile_id, orientation, caption_id=None):
+    """Forget saved boxes for one orientation (one caption, or all of them)."""
+    zones = profile_load_zones(profile_id)
+    if orientation not in zones:
+        return
+    if caption_id is None:
         del zones[orientation]
-        try:
-            _write_json(_profile_zones_path(profile_id), zones)
-        except OSError:
-            pass
+    else:
+        zones[orientation].pop(caption_id, None)
+    _write_zones(profile_id, zones)
 
 
-def profile_get_zone(profile_id, orientation, image_size=None):
-    """Returns the effective safe box: a custom saved zone if one exists,
-    otherwise a sensible default. image_size (banner's own w,h) is used
-    to compute a generic relative fallback for brand new profiles that
-    haven't had a zone drawn yet."""
-    zones = profile_load_zones(profile_id)
-    if orientation in zones:
-        return tuple(zones[orientation])
-    return profile_default_zone(profile_id, orientation, image_size)
+def profile_get_zone(profile_id, orientation, image_size=None, caption_id=TITLE_ID):
+    """The caption's saved box, or a default. Only the event title has a default
+    position (other captions show nothing until a box is drawn for them).
+    image_size (banner's own w,h) is used for the generic fallback."""
+    saved = profile_load_zones(profile_id).get(orientation, {})
+    if caption_id in saved:
+        return saved[caption_id]
+    if caption_id == TITLE_ID:
+        return profile_default_zone(profile_id, orientation, image_size)
+    return None
 
 
 def profile_default_zone(profile_id, orientation, image_size=None):
@@ -533,31 +653,72 @@ def fit_lines_to_box(lines, box_w, box_h, font_file,
     return ImageFont.truetype(font_file, min_size), int(min_size * line_spacing)
 
 
-def render_banner_with_text(banner_overlay, safe_box, event_lines, font_file=None):
-    """Returns a NEW banner image (copy) with the event title text drawn
-    centered inside the ribbon's safe box. Text is auto-sized so it can
-    never overflow outside safe_box."""
-    font_file = font_file or font_path()
-    banner = banner_overlay.copy()
+def _draw_caption(draw, safe_box, lines, font_file, align="center"):
+    """Text auto-sized to fit safe_box, vertically centered, aligned inside it."""
     left, top, right, bottom = safe_box
-    box_w = right - left
-    box_h = bottom - top
-
-    lines = [ln.strip() for ln in event_lines if ln.strip()]
-    if not lines:
-        return banner
-
+    box_w, box_h = right - left, bottom - top
+    lines = [ln.strip() for ln in lines if ln.strip()]
+    if not lines or box_w <= 0 or box_h <= 0:
+        return
     font, line_height = fit_lines_to_box(lines, box_w, box_h, font_file)
-    draw = ImageDraw.Draw(banner)
     y = top + (box_h - line_height * len(lines)) // 2
     for line in lines:
         bbox = draw.textbbox((0, 0), line, font=font)
-        x = left + (box_w - (bbox[2] - bbox[0])) // 2
+        line_w = bbox[2] - bbox[0]
+        if align == "left":
+            x = left - bbox[0]
+        elif align == "right":
+            x = right - line_w - bbox[0]
+        else:
+            x = left + (box_w - line_w) // 2
         sx, sy = SHADOW_OFFSET
         draw.text((x + sx, y + sy), line, font=font, fill=SHADOW_COLOR)
         draw.text((x, y), line, font=font, fill=TEXT_COLOR)
         y += line_height
+
+
+def render_banner_with_text(banner_overlay, safe_box, event_lines, font_file=None, align="center"):
+    """Returns a NEW banner image (copy) with the event title text drawn
+    inside the ribbon's safe box. Text is auto-sized so it can never
+    overflow outside safe_box."""
+    return render_captions(banner_overlay, [(safe_box, event_lines, align)], font_file)
+
+
+def render_captions(banner_overlay, placements, font_file=None):
+    """NEW banner image with every caption drawn: placements = [(box, lines, align), ...]."""
+    font_file = font_file or font_path()
+    banner = banner_overlay.copy()
+    draw = ImageDraw.Draw(banner)
+    for box, lines, align in placements:
+        if box:
+            _draw_caption(draw, box, lines, font_file, align)
     return banner
+
+
+def caption_texts(texts):
+    """Accepts {caption_id: text-or-lines}, or plain title lines/text (older
+    callers) -> {caption_id: [lines]}."""
+    if isinstance(texts, dict):
+        items = texts.items()
+    else:
+        items = [(TITLE_ID, texts)]
+    out = {}
+    for cid, v in items:
+        lines = v.split("\n") if isinstance(v, str) else list(v or [])
+        out[cid] = [str(ln) for ln in lines]
+    return out
+
+
+def caption_placements(profile_id, orientation, texts, image_size):
+    """[(box, lines, align), ...] for every caption that has text and a box."""
+    texts = caption_texts(texts)
+    out = []
+    for cap in profile_captions(profile_id):
+        lines = [ln for ln in texts.get(cap["id"], []) if ln.strip()]
+        box = profile_get_zone(profile_id, orientation, image_size=image_size, caption_id=cap["id"])
+        if lines and box:
+            out.append((box, lines, cap["align"]))
+    return out
 
 
 def scaled_overlay(overlay, target_width):
@@ -594,17 +755,17 @@ def apply_overlays(photo_path, overlay_sets, output_path, jpeg_quality=95, max_w
     return output_path
 
 
-def build_overlay_sets(event_lines, profile_id):
-    """Loads header/banner overlays for whichever orientations this
-    profile actually has, and bakes the event title into each banner's
-    ribbon. Orientations the profile doesn't support simply aren't
-    included in the returned dict."""
+def build_overlay_sets(texts, profile_id):
+    """Loads header/banner overlays for whichever orientations this profile
+    actually has, and bakes every caption into each banner. texts is
+    {caption_id: text} (or just the event-title lines). Orientations the
+    profile doesn't support simply aren't included in the returned dict."""
     sets = {}
     for orientation in usable_orientations(profile_id):
         header = load_overlay(_profile_overlay_file(profile_id, "header", orientation))
         banner_raw = load_overlay(_profile_overlay_file(profile_id, "banner", orientation))
-        safe_box = profile_get_zone(profile_id, orientation, image_size=banner_raw.size)
-        sets[orientation] = (header, render_banner_with_text(banner_raw, safe_box, event_lines))
+        placements = caption_placements(profile_id, orientation, texts, banner_raw.size)
+        sets[orientation] = (header, render_captions(banner_raw, placements))
     return sets
 
 
@@ -615,14 +776,14 @@ def _usable_files(input_dir):
     return files
 
 
-def generate_preview(input_dir, event_lines, profile_id, max_width=None):
+def generate_preview(input_dir, texts, profile_id, max_width=None):
     """Watermarks the FIRST photo in input_dir whose orientation this
     profile actually supports, into a temp file.
     Returns (temp_path, source_file_name), or (None, None) if nothing usable."""
     files = _usable_files(input_dir)
     if not files:
         return None, None
-    overlay_sets = build_overlay_sets(event_lines, profile_id)
+    overlay_sets = build_overlay_sets(texts, profile_id)
     if not overlay_sets:
         return None, None
     for fname in files:
@@ -637,14 +798,14 @@ def generate_preview(input_dir, event_lines, profile_id, max_width=None):
     return None, None
 
 
-def run_batch(input_dir, output_dir, event_lines, profile_id, log=print,
+def run_batch(input_dir, output_dir, texts, profile_id, log=print,
               progress_callback=None, max_width=None, should_stop=None):
     """Watermark every supported photo in input_dir into output_dir.
 
     Returns (ok, skipped, failed) counts. Raises Cancelled if should_stop()
     turns True, and ValueError when there is nothing it can do (the message
-    says why). Originals are never modified."""
-    overlay_sets = build_overlay_sets(event_lines, profile_id)
+    says why). Originals are never modified. texts: {caption_id: text}."""
+    overlay_sets = build_overlay_sets(texts, profile_id)
     if not overlay_sets:
         raise ValueError("The selected profile has no usable overlay images yet. "
                          "Add header and banner images for it in Manage profiles.")

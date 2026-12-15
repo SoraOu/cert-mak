@@ -100,8 +100,9 @@ certificate:
 Ported from the stand-alone *upload-templater* (NutritionWatermark) tool.
 
 1. Pick a **profile** (one office's header + banner artwork).
-2. Type the **event title**. Press Enter for a second line; the text always
-   shrinks to fit inside the banner ribbon.
+2. Type the **captions**: the event title, plus any others the profile has
+   (e.g. a date). Press Enter for a second line; each caption shrinks to fit
+   its own box on the banner. Leave a caption empty to skip it.
 3. Pick the **photos folder** (Browse, or drag the folder onto the window).
    Output goes to a `watermarked` folder inside it unless you choose another.
 4. **Preview 1 photo** shows the result on the right; **Apply watermark** does
@@ -116,9 +117,16 @@ iPhone `.HEIC` photos need `pillow-heif` (in `requirements.txt`) and are saved
 as `.jpg`.
 
 **Manage profiles…** (Ctrl+P) creates and deletes profiles, uploads each
-orientation's header and banner (transparent PNGs), and lets you drag the box
-where the title goes, with a live preview. Ctrl + mouse wheel zooms at the
-cursor; Shift + wheel scrolls sideways.
+orientation's header and banner (transparent PNGs), and sets up the profile's
+**captions**. Every profile starts with *Event title*; **Add…** more (Date,
+Venue, Photographer…), rename, delete or reorder them, and give each one an
+alignment (left, center or right inside its box). Select a caption, then drag
+on the banner to draw its box (click a box to select its caption). Each
+orientation has its own boxes; **Save boxes** keeps them. A caption with no box
+in an orientation doesn't appear on those photos. The live preview uses sample
+text you can change per caption. Ctrl + mouse wheel zooms at the cursor;
+Shift + wheel scrolls sideways. Profiles from before captions existed keep
+working: their one box becomes the Event title box.
 
 The *Municipal Nutrition Office* profile ships with the app. To bring over
 profiles from the old tool, use **Profiles > Import profiles from old tool…**

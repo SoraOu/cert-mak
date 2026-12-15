@@ -204,3 +204,79 @@ def test_has_transparency(wm):
     flat = wm / "flat.png"
     Image.new("RGB", (10, 10)).save(flat)
     assert not core.has_transparency(str(flat))
+
+
+# ------------------------------------------------------------------ captions
+def _text_columns(img, box):
+    """x positions (inside box) of pixels the text drew in white."""
+    l, t, r, b = box
+    px = img.load()
+    return [x for x in range(l, r) for y in range(t, b) if px[x, y][:3] == core.TEXT_COLOR[:3]]
+
+
+def test_old_single_box_profiles_read_as_title(wm):
+    pid = _simple_profile(wm)
+    with open(core._profile_zones_path(pid), "w") as f:
+        json.dump({"landscape": [10, 160, 390, 195]}, f)          # the old file format
+    assert core.profile_captions(pid) == [{"id": "title", "label": "Event title", "align": "center"}]
+    assert core.profile_get_zone(pid, "landscape") == (10, 160, 390, 195)
+    assert core.profile_get_zone(pid, "landscape", caption_id="date") is None
+    # the shipped profile's zones.json is the old format too
+    assert core.profile_get_zone(core.BUILTIN_PROFILE_ID, "landscape", caption_id="title") == (1377, 1843, 2686, 2050)
+
+
+def test_caption_crud(wm):
+    pid = _simple_profile(wm)
+    date = core.add_caption(pid, "Date", "right")
+    venue = core.add_caption(pid, "Date")                          # same name -> unique id
+    assert date == "date" and venue != date
+    core.rename_caption(pid, venue, "Venue")
+    core.set_caption_align(pid, venue, "left")
+    core.set_caption_align(pid, venue, "diagonal")                 # ignored
+    core.reorder_captions(pid, [venue, "title"])
+    assert [(c["id"], c["label"], c["align"]) for c in core.profile_captions(pid)] == \
+        [(venue, "Venue", "left"), ("title", "Event title", "center"), ("date", "Date", "right")]
+    core.profile_save_zones(pid, "landscape", {"title": (0, 160, 200, 195), "date": (200, 160, 400, 195)})
+    core.delete_caption(pid, "date")
+    assert "date" not in core.profile_load_zones(pid)["landscape"]
+    assert core.profile_get_zone(pid, "landscape") == (0, 160, 200, 195)
+    core.delete_caption(pid, venue)
+    with pytest.raises(ValueError):
+        core.delete_caption(pid, "title")                          # always keep one
+
+
+def test_title_left_date_right(wm):
+    pid = _simple_profile(wm)
+    core.add_caption(pid, "Date", "right")
+    core.set_caption_align(pid, "title", "left")
+    left_box, right_box = (5, 160, 200, 198), (200, 160, 395, 198)
+    core.profile_save_zones(pid, "landscape", {"title": left_box, "date": right_box})
+    sets = core.build_overlay_sets({"title": "Nutrition Month", "date": "Jul 5"}, pid)
+    banner = sets["landscape"][1]
+    title_x = _text_columns(banner, left_box)
+    date_x = _text_columns(banner, right_box)
+    assert title_x and date_x
+    assert min(title_x) < left_box[0] + 8                         # title hugs the left edge of its box
+    assert max(date_x) > right_box[2] - 8                         # date hugs the right edge of its box
+    # an empty caption draws nothing; plain title lines still work (older callers)
+    only_title = core.build_overlay_sets({"title": "Nutrition Month", "date": ""}, pid)["landscape"][1]
+    assert not _text_columns(only_title, right_box)
+    assert _text_columns(core.build_overlay_sets(["Nutrition Month"], pid)["landscape"][1], left_box)
+
+
+def test_caption_without_box_is_skipped(wm, tmp_path):
+    pid = _simple_profile(wm)
+    core.add_caption(pid, "Date")                                  # no box drawn yet
+    photos = tmp_path / "in"
+    photos.mkdir()
+    _photo(photos / "a.jpg", (800, 400))
+    ok, skipped, failed = core.run_batch(str(photos), str(tmp_path / "out"),
+                                         {"title": "Event", "date": "Jul 5"}, pid, log=lambda m: None)
+    assert (ok, skipped, failed) == (1, 0, 0)
+
+
+def test_settings_keep_caption_texts(wm):
+    s = core.load_settings()
+    s["caption_texts"] = {"title": "A", "date": "B"}
+    core.save_settings(s)
+    assert core.load_settings()["caption_texts"] == {"title": "A", "date": "B"}
