@@ -165,7 +165,7 @@ and choose the old tool's folder (the one with `NutritionWatermark.pyw` and
         core.py              watermark engine (no GUI code): profiles, text fit, batch
         ui/
           window.py          photo watermark window
-          profile_editor.py  profiles, artwork upload, title-box editor
+          profile_editor.py  profiles, artwork upload, caption boxes
           worker.py          background preview / batch
 
 ## Tests
@@ -173,16 +173,28 @@ and choose the old tool's folder (the one with `NutritionWatermark.pyw` and
     pip install -r requirements-dev.txt
     python -m pytest tests
 
-## Build an .exe (Windows)
+## Build an .exe and installer (Windows)
 
     build_windows.bat
 
-(Uses PyInstaller; output in `dist\EventToolkit\`, with `fonts/` and
-`watermark_profiles/` bundled. Not yet tested, so check the first build.)
+- PyInstaller builds `dist\EventToolkit\EventToolkit.exe` (with `assets/`,
+  `fonts/` and `watermark_profiles/` bundled, and the app icon).
+- If Inno Setup 6 is installed (`winget install JRSoftware.InnoSetup`), it then
+  builds `dist\EventToolkit-Setup-<version>.exe` from `installer\EventToolkit.iss`.
+  The version comes from `eventkit/__init__.py`.
+
+The installer needs no admin rights: it installs for the current user into
+`%LOCALAPPDATA%\Programs\Event Toolkit`, adds a Start menu shortcut (and an
+optional desktop one) and an uninstaller in Settings > Apps. Running a newer
+setup upgrades in place. Uninstalling keeps the user's data folder. The app
+isn't code-signed, so Windows SmartScreen shows "Windows protected your PC"
+the first time: More info > Run anyway.
+
+The app icon is drawn by `tools/make_icon.py` (writes `assets/app.ico` and
+`assets/app.png`).
 
 ## Not done yet (roadmap)
 
 - Layout values (body position, signature positions) still live in
   `defaults.py`; next step is per-template JSON edited visually on the canvas.
-- Undo / redo, serial numbers / QR codes, a template manager, an installer,
-  and code signing.
+- Undo / redo, serial numbers / QR codes, a template manager, and code signing.
