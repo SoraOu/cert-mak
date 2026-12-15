@@ -1,10 +1,23 @@
-"""App icon drawn in code (no image file needed)."""
+"""App icon: assets/app.ico + app.png (made by tools/make_icon.py), with a
+simple drawn-in-code fallback in case those files are missing."""
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPixmap
 
 
 def make_app_icon():
+    from .. import paths
+    icon = QIcon()
+    for name in ("app.ico", "app.png"):     # .ico has the small hand-tuned sizes; .png the big one
+        f = paths.bundled_path("assets", name)
+        if f:
+            icon.addFile(f)
+    if not icon.isNull():
+        return icon
+    return _drawn_icon()
+
+
+def _drawn_icon():
     icon = QIcon()
     for size in (16, 24, 32, 48, 64, 128, 256):
         pm = QPixmap(size, size)
