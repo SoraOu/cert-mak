@@ -1,7 +1,7 @@
 ; Inno Setup script for Event Toolkit.
 ;
 ; Build the app first (build_windows.bat), then:
-;   "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" /DAppVersion=3.0.0 installer\EventToolkit.iss
+;   "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" /DAppVersion=3.1.0 installer\EventToolkit.iss
 ; Output: dist\EventToolkit-Setup-<version>.exe
 ;
 ; Installs per user (no admin rights needed) into
@@ -10,7 +10,7 @@
 ; fonts, watermark profiles).
 
 #ifndef AppVersion
-  #define AppVersion "3.0.0"
+  #define AppVersion "3.1.0"
 #endif
 #define AppName "Event Toolkit"
 #define AppExe "EventToolkit.exe"

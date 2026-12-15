@@ -17,5 +17,5 @@ if exist "%ISCC%" (
 )
 echo.
 echo Done. Copy your certificate template PDFs and fonts into the app's data folder
-echo (Home ^> Open data folder) or just drag them onto the Certificates screen.
+echo (Data, at the bottom of the left rail) or just drag them onto the Certificates screen.
 pause
