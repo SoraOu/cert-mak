@@ -114,6 +114,42 @@ def test_batch_watermarks_and_skips(wm):
     assert (src / "a.jpg").stat().st_size > 0         # original untouched
 
 
+def _phone_photo(path, stored_size, orientation):
+    """JPEG whose pixels are stored as stored_size, with an EXIF rotation tag."""
+    im = Image.new("RGB", stored_size, (200, 200, 200))
+    im.paste((255, 0, 0), (380, 0, 420, 40))        # red mark at the stored top edge, middle
+    exif = Image.Exif()
+    exif[core.EXIF_ORIENTATION] = orientation
+    im.save(path, exif=exif)
+    return str(path)
+
+
+def test_exif_rotated_phone_photo_is_upright(wm):
+    pid = _simple_profile(wm, ("landscape", "portrait"))
+    src = wm / "photos"
+    src.mkdir()
+    # stored 800x400 (landscape) but tagged "rotate 90 CW": shows as a 400x800 portrait
+    _phone_photo(src / "phone.jpg", (800, 400), 6)
+    assert core.photo_orientation(str(src / "phone.jpg")) == "portrait"
+    out = wm / "out"
+    assert core.run_batch(str(src), str(out), ["E"], pid, log=lambda m: None) == (1, 0, 0)
+    with Image.open(out / "phone.jpg") as im:
+        assert im.size == (400, 800)                  # upright portrait
+        assert core.EXIF_ORIENTATION not in im.getexif()   # no tag left to rotate it twice
+        r, g, b = im.getpixel((380, 400))[:3]         # rotated clockwise: top edge -> right edge
+        assert r > 200 and g < 80
+
+
+def test_exif_rotated_photo_skipped_when_profile_lacks_its_shape(wm):
+    pid = _simple_profile(wm, ("landscape",))
+    src = wm / "photos"
+    src.mkdir()
+    _phone_photo(src / "phone.jpg", (800, 400), 8)    # shows as portrait
+    assert core.run_batch(str(src), str(wm / "out"), ["E"], pid, log=lambda m: None) == (0, 1, 0)
+    path, name = core.generate_preview(str(src), ["E"], pid)
+    assert path is None and name is None
+
+
 def test_batch_cancel(wm):
     pid = _simple_profile(wm)
     src = wm / "photos"

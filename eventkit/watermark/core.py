@@ -25,7 +25,7 @@ import re
 import shutil
 import tempfile
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 try:
     import pillow_heif
@@ -487,6 +487,26 @@ def get_orientation(img_size):
     return "landscape" if w >= h else "portrait"
 
 
+EXIF_ORIENTATION = 0x0112
+_SIDEWAYS = (5, 6, 7, 8)   # EXIF orientations that turn the picture 90 degrees
+
+
+def upright_size(im):
+    """(w, h) of a photo as it should be shown: phones often store the pixels
+    sideways and put the rotation in EXIF. Cheap - doesn't decode the pixels."""
+    try:
+        sideways = im.getexif().get(EXIF_ORIENTATION) in _SIDEWAYS
+    except Exception:
+        sideways = False
+    w, h = im.size
+    return (h, w) if sideways else (w, h)
+
+
+def photo_orientation(path):
+    with Image.open(path) as im:
+        return get_orientation(upright_size(im))
+
+
 # ----------------------------------------------------------------------
 # Core image logic
 # ----------------------------------------------------------------------
@@ -547,7 +567,7 @@ def scaled_overlay(overlay, target_width):
 
 def apply_overlays(photo_path, overlay_sets, output_path, jpeg_quality=95, max_width=None):
     with Image.open(photo_path) as im:
-        base = im.convert("RGBA")
+        base = ImageOps.exif_transpose(im).convert("RGBA")   # apply the phone's rotation
     w, h = base.size
     orientation = get_orientation((w, h))
     if orientation not in overlay_sets:
@@ -607,8 +627,7 @@ def generate_preview(input_dir, event_lines, profile_id, max_width=None):
         return None, None
     for fname in files:
         try:
-            with Image.open(os.path.join(input_dir, fname)) as im:
-                orientation = get_orientation(im.size)
+            orientation = photo_orientation(os.path.join(input_dir, fname))
         except Exception:
             continue
         if orientation in overlay_sets:
@@ -652,8 +671,7 @@ def run_batch(input_dir, output_dir, event_lines, profile_id, log=print,
             progress_callback(i, total, fname)
         in_path = os.path.join(input_dir, fname)
         try:
-            with Image.open(in_path) as im:
-                orientation = get_orientation(im.size)
+            orientation = photo_orientation(in_path)
             if orientation not in supported_orientations:
                 log(f"  skipped: {fname} (active profile has no {orientation} overlay)")
                 skipped += 1

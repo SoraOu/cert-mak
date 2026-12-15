@@ -87,7 +87,8 @@ Ported from the stand-alone *upload-templater* (NutritionWatermark) tool.
 4. **Preview 1 photo** shows the result on the right; **Apply watermark** does
    the whole folder with a progress bar and Cancel button.
 
-Each photo gets the landscape or portrait artwork to match its shape; photos
+Each photo gets the landscape or portrait artwork to match its shape (phone
+photos are turned upright first, using their EXIF rotation); photos
 whose shape the profile doesn't cover are skipped and listed in the log.
 Optionally shrink large photos to a max width. Originals are never changed,
 and you're warned before files in the output folder get overwritten.
@@ -153,8 +154,6 @@ and choose the old tool's folder (the one with `NutritionWatermark.pyw` and
 
 ## Not done yet (roadmap)
 
-- Watermark: photos are placed as stored; phone photos whose rotation is only
-  in EXIF data are not auto-rotated (same as the old tool).
 - Layout values (body position, signature positions) still live in
   `defaults.py`; next step is per-template JSON edited visually on the canvas.
 - Undo / redo, serial numbers / QR codes, a template manager, an installer,
