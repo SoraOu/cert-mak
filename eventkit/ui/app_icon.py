@@ -26,8 +26,8 @@ def _drawn_icon():
         p.setRenderHint(QPainter.Antialiasing)
         s = size
         g = QLinearGradient(0, 0, s, s)
-        g.setColorAt(0, QColor("#5b8cff"))
-        g.setColorAt(1, QColor("#3b4fd8"))
+        g.setColorAt(0, QColor("#20c4b0"))
+        g.setColorAt(1, QColor("#0d6861"))
         p.setBrush(QBrush(g))
         p.setPen(Qt.NoPen)
         p.drawRoundedRect(QRectF(0, 0, s, s), s * 0.22, s * 0.22)
@@ -35,7 +35,7 @@ def _drawn_icon():
         p.setBrush(QColor("#ffffff"))
         p.drawRoundedRect(QRectF(s * 0.17, s * 0.24, s * 0.66, s * 0.46), s * 0.04, s * 0.04)
         # text lines
-        p.setBrush(QColor("#b8c4f5"))
+        p.setBrush(QColor("#b2e2da"))
         p.drawRoundedRect(QRectF(s * 0.27, s * 0.34, s * 0.46, s * 0.05), s * 0.025, s * 0.025)
         p.drawRoundedRect(QRectF(s * 0.27, s * 0.45, s * 0.34, s * 0.04), s * 0.02, s * 0.02)
         # seal

@@ -9,9 +9,9 @@ import os
 
 from PySide6.QtCore import QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
-                               QSpinBox, QSplitter, QToolBar, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+                               QSizePolicy, QSpinBox, QSplitter, QToolBar, QVBoxLayout, QWidget)
 
 from ... import __version__, paths
 from ...ui import icons, theme
@@ -75,15 +75,11 @@ class WatermarkWindow(QMainWindow):
         self._build_toolbar()
 
         splitter = QSplitter(Qt.Horizontal)
-        form = self._build_form()
-        form_area = scrolled(form)
-        # never narrower than the form itself, so rows aren't cut off on the right
-        form_area.setMinimumWidth(form.minimumSizeHint().width() + 18)
-        splitter.addWidget(form_area)
-        splitter.addWidget(self._build_preview_pane())
+        splitter.addWidget(self._build_left())
+        splitter.addWidget(self._build_right())
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([520, 760])
+        splitter.setSizes([500, 780])
         splitter.setChildrenCollapsible(False)
         self.setCentralWidget(splitter)
         self.toast = Toast(splitter)
@@ -164,22 +160,59 @@ class WatermarkWindow(QMainWindow):
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.addToolBar(tb)
-        tb.addAction(self.act_home)
-        tb.addSeparator()
-        tb.addAction(self.act_profiles)
+        title = QLabel("Photo Watermark")
+        title.setObjectName("cardTitle")
+        tb.addWidget(title)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tb.addWidget(spacer)
-        tb.addAction(self.act_dark)
-        self.act_dark.setText("")  # icon-only in the toolbar
+        tb.addAction(self.act_import)
+        tb.addAction(self.act_profiles)
+
+    @staticmethod
+    def _card(title, step=None, hint=None):
+        """A rounded panel with a numbered heading. Returns (frame, body layout)."""
+        card = QFrame()
+        card.setObjectName("card")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(18, 16, 18, 18)
+        lay.setSpacing(10)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        if step is not None:
+            num = QLabel(str(step))
+            num.setObjectName("stepNum")
+            num.setAlignment(Qt.AlignCenter)
+            head.addWidget(num)
+        t = QLabel(title)
+        t.setObjectName("cardTitle")
+        head.addWidget(t)
+        head.addStretch(1)
+        lay.addLayout(head)
+        if hint:
+            lay.addWidget(muted_label(hint))
+        return card, lay
+
+    def _build_left(self):
+        col = QWidget()
+        v = QVBoxLayout(col)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        form = self._build_form()
+        area = scrolled(form)
+        # never narrower than the form itself, so rows aren't cut off on the right
+        area.setMinimumWidth(form.minimumSizeHint().width() + 18)
+        v.addWidget(area, 1)
+        v.addWidget(self._build_action_bar())
+        return col
 
     def _build_form(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(18, 16, 18, 16)
-        lay.setSpacing(8)
+        lay.setContentsMargins(18, 18, 14, 18)
+        lay.setSpacing(14)
 
-        lay.addWidget(section_label("Profile"))
+        card, c = self._card("Profile", 1)
         row = QHBoxLayout()
         self.profile_combo = QComboBox()
         self.profile_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -188,125 +221,140 @@ class WatermarkWindow(QMainWindow):
         b = QPushButton("Manage…")
         b.clicked.connect(self.open_profile_editor)
         row.addWidget(b)
-        lay.addLayout(row)
+        c.addLayout(row)
         self.profile_info = muted_label("")
-        lay.addWidget(self.profile_info)
-
+        c.addWidget(self.profile_info)
         if not core.HEIC_SUPPORTED:
             heic = QLabel("iPhone photos (.HEIC) will be skipped: HEIC support (pillow-heif) isn't installed. "
                           "Run <code>pip install pillow-heif</code> and restart the app.")
             heic.setObjectName("banner")
             heic.setWordWrap(True)
-            lay.addWidget(heic)
+            c.addWidget(heic)
+        lay.addWidget(card)
 
-        lay.addSpacing(8)
-        lay.addWidget(section_label("Captions"))
-        lay.addWidget(muted_label("Each goes in its own box on the banner (set the boxes in Manage profiles). "
-                                  "Press Enter for a line break; the text shrinks to fit either way. "
-                                  "Leave one empty to skip it."))
+        card, c = self._card("Captions", 2, "Each caption goes in its own box on the banner (set the boxes in "
+                                            "Manage profiles). Enter makes a line break; text shrinks to fit. "
+                                            "Leave one empty to skip it.")
         self.captions_box = QWidget()
         self.captions_form = QVBoxLayout(self.captions_box)
-        self.captions_form.setContentsMargins(0, 0, 0, 0)
-        self.captions_form.setSpacing(4)
+        self.captions_form.setContentsMargins(0, 2, 0, 0)
+        self.captions_form.setSpacing(6)
         self.caption_edits = {}     # {caption_id: QPlainTextEdit} for the selected profile
         texts = self.settings.get("caption_texts")
         self._caption_texts = dict(texts) if isinstance(texts, dict) else {}
         self._caption_texts.setdefault(core.TITLE_ID, self.settings.get("last_event_title", ""))
-        lay.addWidget(self.captions_box)
+        c.addWidget(self.captions_box)
+        lay.addWidget(card)
 
-        lay.addSpacing(8)
-        lay.addWidget(section_label("Folders"))
+        card, c = self._card("Photos", 3, "Your originals are never changed. Tip: drag a folder onto this "
+                                          "window to pick it.")
         form = QFormLayout()
-        form.setHorizontalSpacing(10)
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
+        form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.in_edit = QLineEdit(self.settings.get("last_input_dir", ""))
         self.in_edit.setPlaceholderText("Folder with your photos")
-        form.addRow("Photos", self._with_browse(self.in_edit, self.pick_input))
+        form.addRow("From", self._with_browse(self.in_edit, self.pick_input))
         self.out_edit = QLineEdit(self.settings.get("last_output_dir", ""))
-        self.out_edit.setPlaceholderText("Defaults to a \"watermarked\" folder inside the photos folder")
+        self.out_edit.setPlaceholderText("A \"watermarked\" folder inside it")
         form.addRow("Save to", self._with_browse(self.out_edit, self.pick_output))
-        lay.addLayout(form)
-        lay.addWidget(muted_label("The save folder is created automatically. Your original photos are never "
-                                  "changed. Tip: drag a folder onto this window to pick it."))
+        c.addLayout(form)
+        lay.addWidget(card)
 
-        lay.addSpacing(8)
-        lay.addWidget(section_label("Size"))
+        card, c = self._card("Size", 4, "Smaller files are faster to upload and share.")
         row = QHBoxLayout()
-        self.resize_check = QCheckBox("Shrink large photos to max width")
+        self.resize_check = QCheckBox("Shrink large photos to a max width of")
         self.resize_check.setChecked(bool(self.settings.get("resize_enabled", False)))
         self.width_spin = QSpinBox()
         self.width_spin.setRange(200, 20000)
         self.width_spin.setSingleStep(100)
         self.width_spin.setSuffix(" px")
+        self.width_spin.setMinimumWidth(110)
         self.width_spin.setValue(int(self.settings.get("max_width", 1920) or 1920))
         self.width_spin.setEnabled(self.resize_check.isChecked())
         self.resize_check.toggled.connect(self.width_spin.setEnabled)
         row.addWidget(self.resize_check)
         row.addWidget(self.width_spin)
         row.addStretch(1)
-        lay.addLayout(row)
-        lay.addWidget(muted_label("Smaller files are faster to upload and share."))
+        c.addLayout(row)
+        lay.addWidget(card)
+        lay.addStretch(1)
+        return w
 
-        lay.addSpacing(12)
+    def _build_action_bar(self):
+        bar = QWidget()
+        bar.setObjectName("actionBar")
+        bar.setAttribute(Qt.WA_StyledBackground, True)
+        v = QVBoxLayout(bar)
+        v.setContentsMargins(18, 12, 14, 12)
+        v.setSpacing(8)
         row = QHBoxLayout()
         self.btn_preview = QPushButton("Preview 1 photo")
+        self.btn_preview.setToolTip("Ctrl+R")
+        icons.bind(self.btn_preview, "mdi6.eye-outline")
         self.btn_preview.clicked.connect(self.start_preview)
         self.btn_run = QPushButton("Apply watermark")
         self.btn_run.setObjectName("primary")
+        self.btn_run.setToolTip("Watermark every photo in the folder (Ctrl+E)")
         self.btn_run.clicked.connect(self.start_run)
-        self.btn_open = QPushButton("Open output folder")
-        self.btn_open.clicked.connect(self.open_output_folder)
-        for b in (self.btn_preview, self.btn_run, self.btn_open):
-            row.addWidget(b)
-        row.addStretch(1)
-        lay.addLayout(row)
-
-        row = QHBoxLayout()
-        self.progress = QProgressBar()
-        self.progress.setVisible(False)
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.setVisible(False)
         self.btn_cancel.clicked.connect(self.cancel_run)
-        row.addWidget(self.progress, 1)
+        row.addWidget(self.btn_preview)
+        row.addStretch(1)
         row.addWidget(self.btn_cancel)
-        lay.addLayout(row)
+        row.addWidget(self.btn_run)
+        v.addLayout(row)
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
+        v.addWidget(self.progress)
         self.progress_label = muted_label("")
-        lay.addWidget(self.progress_label)
-
-        lay.addWidget(section_label("Log"))
-        self.log_box = QPlainTextEdit()
-        self.log_box.setObjectName("log")
-        self.log_box.setReadOnly(True)
-        self.log_box.setMinimumHeight(160)
-        lay.addWidget(self.log_box, 1)
-        return w
+        v.addWidget(self.progress_label)
+        return bar
 
     def _with_browse(self, edit, slot):
         box = QWidget()
         h = QHBoxLayout(box)
         h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
         h.addWidget(edit, 1)
         b = QPushButton("Browse…")
         b.clicked.connect(slot)
         h.addWidget(b)
         return box
 
-    def _build_preview_pane(self):
+    def _build_right(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(12, 16, 16, 16)
-        top = QHBoxLayout()
-        top.addWidget(section_label("Preview"))
-        top.addStretch(1)
+        lay.setContentsMargins(6, 18, 18, 18)
+        lay.setSpacing(14)
+
+        card, c = self._card("Preview")
+        head = c.itemAt(0).layout()
         self.preview_name = muted_label("", wrap=False)
-        top.addWidget(self.preview_name)
+        head.addWidget(self.preview_name)
         self.btn_open_preview = QPushButton("Open full size")
         self.btn_open_preview.setEnabled(False)
         self.btn_open_preview.clicked.connect(self.open_preview_file)
-        top.addWidget(self.btn_open_preview)
-        lay.addLayout(top)
-        self.preview = ImageView("Click \"Preview 1 photo\" to see how a watermarked photo will look.")
+        head.addWidget(self.btn_open_preview)
+        self.preview = ImageView("Click \u201cPreview 1 photo\u201d to see how a watermarked photo will look.")
         self.preview.setStyleSheet("QLabel { background: %s; border-radius: 8px; }" % theme.current()["canvas"])
-        lay.addWidget(self.preview, 1)
+        c.addWidget(self.preview, 1)
+        lay.addWidget(card, 1)
+
+        card, c = self._card("Log")
+        head = c.itemAt(0).layout()
+        self.btn_open = QPushButton("Open output folder")
+        icons.bind(self.btn_open, "mdi6.folder-open-outline")
+        self.btn_open.clicked.connect(self.open_output_folder)
+        head.addWidget(self.btn_open)
+        self.log_box = QPlainTextEdit()
+        self.log_box.setObjectName("log")
+        self.log_box.setReadOnly(True)
+        self.log_box.setPlaceholderText("Progress and any skipped or failed photos show up here.")
+        self.log_box.setFixedHeight(150)
+        c.addWidget(self.log_box)
+        lay.addWidget(card)
         return w
 
     # ============================================================= profiles

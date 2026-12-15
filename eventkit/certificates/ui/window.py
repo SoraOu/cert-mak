@@ -180,18 +180,18 @@ class CertificatesWindow(QMainWindow):
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.addToolBar(tb)
-        tb.addAction(self.act_home)
-        tb.addSeparator()
-        tb.addAction(self.act_load)
-        tb.addSeparator()
-        tb.addAction(self.act_export)
-        tb.addAction(self.act_export_many)
+        title = QLabel("Certificates")
+        title.setObjectName("cardTitle")
+        tb.addWidget(title)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tb.addWidget(spacer)
-        tb.addAction(self.act_dark)
+        tb.addAction(self.act_load)
+        tb.addAction(self.act_export_many)
+        tb.addAction(self.act_export)
+        tb.widgetForAction(self.act_export).setObjectName("primaryTool")
+        tb.widgetForAction(self.act_export).setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.toolbar = tb
-        self.act_dark.setText("")  # icon-only in the toolbar
 
     def _tool(self, action):
         b = QToolButton()
@@ -263,9 +263,9 @@ class CertificatesWindow(QMainWindow):
     def update_fonts_label(self):
         mf = F.missing_fonts()
         if mf:
-            self.fonts_label.setText("Fonts not found, using built-ins: " + ", ".join(mf))
-            self.fonts_label.setToolTip("Drop .ttf/.otf files onto the window, or put them in:\n"
-                                        + paths.user_dir("fonts"))
+            self.fonts_label.setText("%d font%s missing, using built-ins  \u24d8" % (len(mf), "" if len(mf) == 1 else "s"))
+            self.fonts_label.setToolTip("Not found: " + ", ".join(mf) + "\n\nDrop .ttf/.otf files onto the "
+                                        "window, or put them in:\n" + paths.user_dir("fonts"))
         else:
             self.fonts_label.setText("")
 

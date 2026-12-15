@@ -3,7 +3,7 @@
     python tools/make_icon.py
 
 The design: a photo (with a caption banner, for Photo Watermark) behind a
-certificate with a gold seal (for Certificates), on a blue-violet tile.
+certificate with a gold seal (for Certificates), on a teal tile (the app's accent).
 Tiny sizes (16-32 px) get a simplified drawing so they stay readable.
 Everything is drawn large and scaled down, so edges are smooth.
 """
@@ -18,11 +18,11 @@ ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
 PNG_SIZE = 512
 SS = 4  # supersampling factor
 
-TILE_TOP, TILE_BOTTOM = (91, 108, 255), (106, 52, 214)
+TILE_TOP, TILE_BOTTOM = (32, 196, 176), (13, 104, 97)
 WHITE = (255, 255, 255, 255)
 SKY, HILL, HILL_DARK, SUN = (142, 197, 255), (74, 186, 126), (44, 150, 100), (255, 206, 84)
 BANNER = (255, 92, 120)
-LINE, LINE_LIGHT = (122, 134, 220), (190, 198, 240)
+LINE, LINE_LIGHT = (15, 118, 110), (178, 226, 218)
 GOLD, GOLD_DARK, RIBBON = (255, 184, 28), (240, 128, 0), (232, 72, 72)
 
 
@@ -63,7 +63,7 @@ def _place(base, card, cx, cy, angle, shadow=True):
         n = base.width
         sh = Image.new("RGBA", base.size, (0, 0, 0, 0))
         alpha = rot.getchannel("A").point(lambda a: a * 0.42)
-        sh.paste((24, 10, 70, 255), (x + round(n * 0.012), y + round(n * 0.03)), alpha)
+        sh.paste((3, 42, 38, 255), (x + round(n * 0.012), y + round(n * 0.03)), alpha)
         base.alpha_composite(sh.filter(ImageFilter.GaussianBlur(n * 0.028)))
     base.alpha_composite(rot, (x, y))
 

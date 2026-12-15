@@ -1,14 +1,17 @@
 # Event Toolkit (PySide6)
 
-Two tools for events, in one app. It opens on a **Home** screen; pick a tool,
-and use **Home** (toolbar, or Ctrl+Shift+H) to come back.
+Two tools for events, in one app. A navigation rail on the left switches
+between **Home** (Ctrl+1), **Certificates** (Ctrl+2) and **Watermark** (Ctrl+3);
+Ctrl+Shift+H also goes back Home. The Home screen shows a card per tool (the
+last one you used is marked) and a few counts: certificate types, people on
+the current certificate, and watermark profiles.
 
 - **Certificates**: pick a certificate type, edit its details, add names,
   preview, and export one combined PDF or one PDF per person.
 - **Photo Watermark**: put an office header and the event-title banner on a
   whole folder of event photos at once.
 
-Dark mode (moon button) applies to the whole app.
+**Dark** (bottom of the rail) switches the whole app to dark mode. The accent color is teal.
 
 ## Run
 
@@ -18,7 +21,7 @@ Dark mode (moon button) applies to the whole app.
 ## Data folder
 
 Settings, imported templates and fonts, and watermark profiles live in the
-app's **data folder** (*Open data folder* on the Home screen), e.g.
+app's **data folder** (**Data** at the bottom of the rail), e.g.
 `%LOCALAPPDATA%\EventToolkit` on Windows.
 
 Coming from **Certificate Maker**? On first launch the app copies everything
